@@ -14,6 +14,9 @@
  * foamDecay     : 自然消退倍率（配合 P.foamDecay）
  * foamExtract   : 抽洗去泡倍率（配合 P.extractFoam）
  * foamColor     : 泡沫粒子颜色（0..1 RGB）
+ *
+ * 湿度加成（issue #10 追加）：
+ * wetGain : 喷雾加湿倍率（配合 world.js 的 P.sprayWet），从多到少 通用 > 爆炸盐 > 大力橙
  */
 export const DETERGENTS = {
   general: {
@@ -31,6 +34,7 @@ export const DETERGENTS = {
     foamDecay: 1.7,
     foamExtract: 1.6,
     foamColor: [0.86, 0.95, 1.0],
+    wetGain: 1.3,
   },
   orange: {
     id: 'orange',
@@ -47,6 +51,7 @@ export const DETERGENTS = {
     foamDecay: 0.75,
     foamExtract: 0.85,
     foamColor: [1.0, 0.985, 0.94],
+    wetGain: 1.0,
   },
   oxygen: {
     id: 'oxygen',
@@ -63,6 +68,7 @@ export const DETERGENTS = {
     foamDecay: 0.4,
     foamExtract: 0.55,
     foamColor: [0.94, 0.97, 1.0],
+    wetGain: 1.15,
   },
 };
 

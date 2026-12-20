@@ -44,6 +44,10 @@ export const P = {
   dryFluff: 0.7,
   evap: 0.0008, // 自然蒸发（很慢，否则一局没结束就干透回落了）
   foamDecay: 0.02,
+  // 泡沫随清洁度递减（issue #10 追加）：清洁度 ≤ foamCleanKnee 时起泡不受影响，
+  // 之后线性降到 100% 时为 0；既有泡沫的消退再乘 (1 + cleanRatio × foamCleanDecay)
+  foamCleanKnee: 0.6,
+  foamCleanDecay: 1.4,
   loosenRate: 0.6,
   // 步骤判定阈值
   step1VacuumFrac: 0.88,
@@ -95,6 +99,8 @@ export class World {
     this.mud = new Float32Array(CELLS);
     this.detergent = 'general';
     this.det = DETERGENTS.general;
+    this._foamGenMul = 1; // 起泡速率随清洁度的系数（issue #10 追加）
+    this._foamDecayClean = 1; // 既有泡沫消退随清洁度的加速系数
     this.material = getMaterial(this.level.material);
     this.hp0 = Number.isFinite(this.level.hp) ? this.level.hp : this.material.hp;
     this.steps = stepsForLevel(this.level);
@@ -188,6 +194,10 @@ export class World {
     const s = this.getStats();
     this._s = s;
     this._stepAccum = 0;
+    // 清洁度越接近 100%：起泡越少、既有泡沫消退越快（issue #10 追加）
+    const cr = s.cleanRatio;
+    this._foamGenMul = clamp((1 - cr) / (1 - P.foamCleanKnee), 0, 1);
+    this._foamDecayClean = 1 + P.foamCleanDecay * cr;
     this._checkSteps();
     return s;
   }
@@ -324,7 +334,7 @@ export class World {
       case 'spray': {
         const before = this.wet[i];
         const det = this.det || DETERGENTS.general;
-        const add = Math.min(1 - before, P.sprayWet * w * dt);
+        const add = Math.min(1 - before, P.sprayWet * det.wetGain * w * dt);
         if (add > 0) {
           this.wet[i] = before + add;
           this.waterAdded += add;
@@ -332,9 +342,10 @@ export class World {
         this.sol[i] = Math.min(1, this.sol[i] + P.spraySol * det.power * w * dt);
         // 喷雾直接起泡：落在毯面上的区域长出该清洁剂对应形态的泡沫（issue #1/#10）
         // 通用 = 大颗透明泡（少、淡）；大力橙 = 白色厚泡沫（多）；爆炸盐 = 密集小泡（中量）
+        // 起泡速率再乘清洁度系数：越接近洗干净，泡沫越少（issue #10 追加）
         const foamAdd = Math.min(
           1 - this.foam[i],
-          P.sprayFoam * det.foamGain * (0.4 + 0.6 * this.sol[i]) * w * dt
+          P.sprayFoam * det.foamGain * (0.4 + 0.6 * this.sol[i]) * this._foamGenMul * w * dt
         );
         if (foamAdd > 0) {
           this.foam[i] += foamAdd;
@@ -367,7 +378,10 @@ export class World {
           this.susp[i] += lift;
         }
         const foamBefore = this.foam[i];
-        this.foam[i] = Math.min(1, this.foam[i] + wet * P.brushFoam * det.foamBrush * agi * w * dt);
+        this.foam[i] = Math.min(
+          1,
+          this.foam[i] + wet * P.brushFoam * det.foamBrush * agi * this._foamGenMul * w * dt
+        );
         if (this.foam[i] > foamBefore && this.foamKind[i] === 0) this.foamKind[i] = det.foamKind;
         this.wear[i] += P.wearBrush * det.wear * sens * w * agi * dt;
         // 泥沙算「脏」：泥沙没冲掉时刷子不算 over-scrub（issue #2）
@@ -442,7 +456,8 @@ export class World {
   update(dt) {
     this.time += dt;
     const detSoft = (this.det || DETERGENTS.general).soften;
-    const foamDecayStep = P.foamDecay * dt;
+    // 既有泡沫消退：形态倍率 × 清洁度加速（越接近洗干净消退越快，issue #10 追加）
+    const foamDecayStep = P.foamDecay * dt * this._foamDecayClean;
     const foamDecayMul = FOAM_DECAY_MUL;
     const foamKind = this.foamKind;
     for (let i = 0; i < CELLS; i++) {
