@@ -3,7 +3,9 @@ import { World, P } from '../src/sim/world.js';
 import { LEVELS, GRID } from '../src/sim/levels.js';
 import { getLevel } from '../src/sim/levels.js';
 import { getMaterial, materialSensitivity } from '../src/sim/materials.js';
-import { cellInMat, cellInMats, matOutline, matRegions } from '../src/sim/mats.js';
+import { cellInMat, cellInMats, matOutline, matRegions, matWorldRect, matLocalToGrid } from '../src/sim/mats.js';
+import { matOutlineShape, applyMatUVs } from '../src/render/carpet.js';
+import * as THREE from 'three';
 import { DEFAULT_STEPS, CAR_STEPS, stepsForLevel } from '../src/sim/steps.js';
 import { toolRadius } from '../src/sim/tools.js';
 import { VOICES } from '../src/audio/audio.js';
@@ -443,5 +445,55 @@ describe('car level: 脚垫外形（参考实物商品）', () => {
         expect(cellInMats(car, gx, gy)).toBe(true);
       }
     }
+  });
+});
+
+describe('car level: 3D 建模与贴图 UV 的方向契约（issue #2 反馈回归）', () => {
+  const mats = matRegions(car);
+  const frontL = mats.find((m) => m.id === 'front-left');
+
+  it('3D 轮廓：脚跟端（t=0）在靠相机的一侧，与泥沙判定 / 印花同向', () => {
+    const rect = matWorldRect(car, frontL);
+    const outline = matOutline(frontL);
+    const shape = matOutlineShape(rect, frontL, 0);
+    const pts = shape.getPoints(1);
+    // 每个多边形顶点都要在 3D 轮廓里找到同一个位置的点：
+    // 局部 y+ 是远离相机的一侧 → t=0（脚跟端）必须落在 -h/2（近相机），
+    // t=1（脚尖端）落在 +h/2。反了的话让位缺口会跑到脚跟那头。
+    for (const p of outline) {
+      const ex = (p.x - 0.5) * rect.w;
+      const ey = (p.y - 0.5) * rect.h;
+      const hit = pts.some((q) => Math.abs(q.x - ex) < 1e-6 && Math.abs(q.y - ey) < 1e-6);
+      expect(hit).toBe(true);
+    }
+    expect(Math.min(...pts.map((p) => p.y))).toBeCloseTo(-rect.h / 2, 3);
+    expect(Math.max(...pts.map((p) => p.y))).toBeCloseTo(rect.h / 2, 3);
+  });
+
+  it('印花 UV 是垫子局部坐标，状态 UV 是网格坐标（两套不能混用）', () => {
+    const rect = matWorldRect(car, frontL);
+    const geo = new THREE.PlaneGeometry(rect.w, rect.h, 2, 2);
+    applyMatUVs(geo, rect, frontL, N);
+    const pos = geo.attributes.position;
+    const print = geo.attributes.aPrintUv;
+    const grid = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const u = (pos.getX(i) + rect.w / 2) / rect.w;
+      const v = (pos.getY(i) + rect.h / 2) / rect.h;
+      // 印花：垫子局部 0..1（贴图画布就是这块垫子）
+      expect(print.getX(i)).toBeCloseTo(u, 5);
+      expect(print.getY(i)).toBeCloseTo(v, 5);
+      // 状态纹理：这块垫子在 128×128 网格里的子区域
+      expect(grid.getX(i)).toBeCloseTo((frontL.gx0 + u * frontL.w) / N, 5);
+      expect(grid.getY(i)).toBeCloseTo((frontL.gy0 + v * frontL.h) / N, 5);
+    }
+  });
+
+  it('脚垫局部坐标 → 网格坐标：t=0 对应 gy0（靠相机的一侧）', () => {
+    const a = matLocalToGrid(frontL, 0.5, 0);
+    const b = matLocalToGrid(frontL, 0.5, 1);
+    expect(a.gy).toBeCloseTo(frontL.gy0, 6);
+    expect(b.gy).toBeCloseTo(frontL.gy1, 6);
+    expect(a.gx).toBeCloseTo(frontL.gx0 + 0.5 * frontL.w, 6);
   });
 });
