@@ -1,0 +1,292 @@
+import { describe, it, expect } from 'vitest';
+import { World, P } from '../src/sim/world.js';
+import { LEVELS, GRID } from '../src/sim/levels.js';
+import { getLevel } from '../src/sim/levels.js';
+import { getMaterial, materialSensitivity } from '../src/sim/materials.js';
+import { cellInMats, matRegions } from '../src/sim/mats.js';
+import { DEFAULT_STEPS, CAR_STEPS, stepsForLevel } from '../src/sim/steps.js';
+import { toolRadius } from '../src/sim/tools.js';
+
+const N = GRID;
+const car = getLevel('car');
+
+function runTool(world, tool, x, y, secs = 1, speed = 120) {
+  const steps = Math.round(secs * 60);
+  for (let k = 0; k < steps; k++) {
+    world.applyTool(tool, x, y, x, y, 1 / 60, { speed });
+    world.update(1 / 60);
+  }
+}
+
+function findCell(world, pred) {
+  for (let i = 0; i < N * N; i++) {
+    if (pred(i)) return { i, x: (i % N) + 0.5, y: Math.floor(i / N) + 0.5 };
+  }
+  return null;
+}
+
+describe('car level definition', () => {
+  it('exists with three mats, six tools and its own step list', () => {
+    expect(car).toBeTruthy();
+    expect(car.mats.length).toBe(3);
+    expect(car.tools.length).toBe(6);
+    expect(car.tools[5]).toBe('washer');
+    expect(car.steps[0].id).toBe('rinse');
+    expect(car.steps[0].tool).toBe('washer');
+    expect(stepsForLevel(car)).toEqual(CAR_STEPS);
+  });
+
+  it('other levels keep the default steps', () => {
+    for (const l of LEVELS) {
+      if (l.id === 'car') continue;
+      expect(stepsForLevel(l)).toEqual(DEFAULT_STEPS);
+    }
+  });
+
+  it('mat regions do not overlap and stay inside the grid', () => {
+    const mats = matRegions(car);
+    for (const m of mats) {
+      expect(m.gx0).toBeGreaterThanOrEqual(0);
+      expect(m.gy0).toBeGreaterThanOrEqual(0);
+      expect(m.gx1).toBeLessThanOrEqual(N);
+      expect(m.gy1).toBeLessThanOrEqual(N);
+      expect(m.w).toBeGreaterThan(0);
+      expect(m.h).toBeGreaterThan(0);
+    }
+    for (let a = 0; a < mats.length; a++) {
+      for (let b = a + 1; b < mats.length; b++) {
+        const A = mats[a];
+        const B = mats[b];
+        const overlap = A.gx0 < B.gx1 && B.gx0 < A.gx1 && A.gy0 < B.gy1 && B.gy0 < A.gy1;
+        expect(overlap).toBe(false);
+      }
+    }
+  });
+
+  it('the rear mat is one continuous piece, the front row is two', () => {
+    const mats = matRegions(car);
+    const rear = mats.find((m) => m.id === 'rear');
+    const fronts = mats.filter((m) => m.id !== 'rear');
+    expect(fronts.length).toBe(2);
+    // 后排是一整块：宽度接近前排两块之和
+    expect(rear.w).toBeGreaterThan(fronts[0].w * 1.6);
+    // 前排两块左右对称（到网格中心的距离相同）
+    const center = N / 2;
+    const dLeft = center - (fronts[0].gx0 + fronts[0].gx1) / 2;
+    const dRight = (fronts[1].gx0 + fronts[1].gx1) / 2 - center;
+    expect(Math.abs(dLeft - dRight)).toBeLessThan(3);
+  });
+});
+
+describe('car level: mud', () => {
+  it('starts with solid mud on the mats and none in the gaps', () => {
+    const w = new World(car);
+    expect(w.mud0Total).toBeGreaterThan(1000);
+    let inGap = 0;
+    let onMat = 0;
+    for (let gy = 0; gy < N; gy++) {
+      for (let gx = 0; gx < N; gx++) {
+        const i = gy * N + gx;
+        if (w.mud[i] <= 0) continue;
+        if (cellInMats(car, gx, gy)) onMat++;
+        else inGap++;
+      }
+    }
+    expect(onMat).toBeGreaterThan(0);
+    expect(inGap).toBe(0);
+  });
+
+  it('mud counts towards the remaining dirt (so it lowers the clean ratio)', () => {
+    const w = new World(car);
+    const s = w.getStats();
+    expect(s.mud).toBeCloseTo(w.mud0Total, 2);
+    expect(s.D).toBeCloseTo(s.dust + s.stain + s.susp + s.mud, 2);
+    expect(s.cleanRatio).toBeCloseTo(0, 5);
+  });
+
+  it('the vacuum cannot pick up solid mud', () => {
+    const w = new World(car);
+    const c = findCell(w, (i) => w.mud[i] > 0.4 && w.wet[i] === 0);
+    expect(c).toBeTruthy();
+    const before = w.mud[c.i];
+    runTool(w, 'vacuum', c.x, c.y, 1);
+    expect(w.mud[c.i]).toBeCloseTo(before, 6);
+  });
+
+  it('the brush cannot remove solid mud either', () => {
+    const w = new World(car);
+    const c = findCell(w, (i) => w.mud[i] > 0.4);
+    w.wet.fill(0.6);
+    w.sol.fill(0.5);
+    w.loosen.fill(0.6);
+    const before = w.mud[c.i];
+    runTool(w, 'brush', c.x, c.y, 1);
+    expect(w.mud[c.i]).toBeCloseTo(before, 6);
+  });
+
+  it('the pressure washer breaks mud up into suspended dirt', () => {
+    const w = new World(car);
+    const c = findCell(w, (i) => w.mud[i] > 0.4);
+    const mud0 = w.mud[c.i];
+    runTool(w, 'washer', c.x, c.y, 1);
+    expect(w.mud[c.i]).toBeLessThan(mud0 * 0.6);
+    expect(w.susp[c.i]).toBeGreaterThan(0);
+    expect(w.mudWashed).toBeGreaterThan(0);
+  });
+
+  it('the pressure washer sprays much more water than the spray bottle', () => {
+    const a = new World(car);
+    const b = new World(car);
+    const c = { x: 64, y: 64 };
+    runTool(a, 'spray', c.x, c.y, 1);
+    runTool(b, 'washer', c.x, c.y, 1);
+    expect(b.waterAdded).toBeGreaterThan(a.waterAdded * 2);
+  });
+
+  it('the pressure washer barely wears the carpet', () => {
+    const w = new World(car);
+    const c = findCell(w, (i) => w.mud[i] > 0.4);
+    const before = w.wear[c.i];
+    runTool(w, 'washer', c.x, c.y, 1);
+    expect(w.wear[c.i] - before).toBeLessThan(P.wearSpray * 2);
+  });
+
+  it('the extracted mud water is removed by the extractor', () => {
+    const w = new World(car);
+    const c = findCell(w, (i) => w.mud[i] > 0.4);
+    runTool(w, 'washer', c.x, c.y, 0.6);
+    const susp0 = w.susp[c.i];
+    expect(susp0).toBeGreaterThan(0);
+    runTool(w, 'extract', c.x, c.y, 0.6);
+    expect(w.susp[c.i]).toBeLessThan(susp0);
+    expect(w.extractedDirt).toBeGreaterThan(0);
+  });
+});
+
+describe('car level: steps', () => {
+  it('starts on the rinse step and not on vacuum', () => {
+    const w = new World(car);
+    expect(w.steps[0].id).toBe('rinse');
+    expect(w.currentStep()).toBe(0);
+    expect(w.stepDone[0]).toBe(false);
+  });
+
+  it('the rinse step completes once the mud is washed away', () => {
+    const w = new World(car);
+    w.mud.fill(0);
+    w.refreshStats();
+    expect(w.stepDone[0]).toBe(true);
+    expect(w.currentStep()).toBe(1);
+  });
+
+  it('the rinse step stays open while mud remains', () => {
+    const w = new World(car);
+    w.mud.fill(0.9);
+    w.refreshStats();
+    expect(w.stepDone[0]).toBe(false);
+  });
+
+  it('levels without mud use the vacuum rule for the first step', () => {
+    const w = new World(LEVELS[0]);
+    expect(w.mud0Total).toBe(0);
+    expect(w.steps[0].id).toBe('vacuum');
+    w.refreshStats();
+    // 没吸过 → 第 1 步还没完成
+    expect(w.stepDone[0]).toBe(false);
+    // 吸干净了 → 完成
+    w.vacuumed = w.dust0Total;
+    w.refreshStats();
+    expect(w.stepDone[0]).toBe(true);
+  });
+});
+
+describe('car level: material', () => {
+  it('PET has a high HP and hates strong detergents', () => {
+    const m = getMaterial('pet');
+    expect(m.hp).toBeGreaterThan(150);
+    expect(car.hp).toBe(m.hp);
+    // 通用清洁剂几乎无损
+    expect(materialSensitivity('pet', 'general')).toBeLessThan(0.6);
+    // 强力清洁剂代价极高
+    expect(materialSensitivity('pet', 'oxygen')).toBeGreaterThan(3);
+    expect(materialSensitivity('pet', 'orange')).toBeGreaterThan(2);
+  });
+
+  it('the washer does not wear the carpet regardless of the detergent', () => {
+    const w = new World(car);
+    w.setDetergent('oxygen');
+    const c = findCell(w, (i) => w.mud[i] > 0.4);
+    const before = w.wear[c.i];
+    runTool(w, 'washer', c.x, c.y, 1);
+    expect(w.wear[c.i] - before).toBeLessThan(P.wearSpray * 2);
+  });
+});
+
+describe('car level: full playthrough', () => {
+  it('can be cleaned end-to-end within the time limit', () => {
+    // 蛇形路径：与 scripts/balance.mjs 一致（含完整覆盖修正）
+    const N2 = N;
+    const DT = 1 / 60;
+    const SPEED = 70;
+    function buildWaypoints(R) {
+      const m = R * 0.9;
+      const spacing = R * 1.1;
+      const span = N2 - 2 * m;
+      const rows = Math.max(1, Math.round(span / spacing));
+      const pts = [];
+      let dir = 1;
+      for (let i = 0; i < rows; i++) {
+        const y = rows === 1 ? m : m + (i * span) / (rows - 1);
+        pts.push(dir > 0 ? [m, y] : [N2 - m, y]);
+        pts.push(dir > 0 ? [N2 - m, y] : [m, y]);
+        dir *= -1;
+      }
+      return pts;
+    }
+    class Walker {
+      constructor(R, speed) {
+        this.speed = speed;
+        this.waypoints = buildWaypoints(R);
+        this.seg = 0;
+        this.pos = [...this.waypoints[0]];
+        this.prev = [...this.pos];
+      }
+      step(dt) {
+        this.prev = [...this.pos];
+        const target = this.waypoints[this.seg % this.waypoints.length];
+        const dx = target[0] - this.pos[0];
+        const dy = target[1] - this.pos[1];
+        const dist = Math.hypot(dx, dy);
+        const move = this.speed * dt;
+        if (dist <= move) {
+          this.pos = [...target];
+          this.seg++;
+        } else {
+          this.pos = [this.pos[0] + (dx / dist) * move, this.pos[1] + (dy / dist) * move];
+        }
+        return this.pos;
+      }
+    }
+    function runPhase(world, tool, until, maxT = 900) {
+      const R = toolRadius(tool);
+      const walker = new Walker(R, SPEED);
+      let t = 0;
+      while (t < maxT && !until(world)) {
+        walker.step(DT);
+        world.applyTool(tool, walker.prev[0], walker.prev[1], walker.pos[0], walker.pos[1], DT, { speed: SPEED });
+        world.update(DT);
+        t += DT;
+      }
+      return { t, done: until(world) };
+    }
+
+    const w = new World(car);
+    const phases = w.steps.slice(0, 5).map((st, i) => ({
+      tool: st.tool,
+      ...runPhase(w, st.tool, (x) => x.stepDone[i]),
+    }));
+    expect(phases.map((p) => p.done)).toEqual([true, true, true, true, true]);
+    const total = phases.reduce((acc, p) => acc + p.t, 0);
+    expect(total).toBeLessThan(car.timeLimit);
+  });
+});
