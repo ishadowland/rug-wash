@@ -47,7 +47,11 @@ const FRAG = /* glsl */ `
   varying vec3 vWorld;
 
   void main() {
-    vec3 base = texture2D(uMap, vUv).rgb;
+    vec4 baseTex = texture2D(uMap, vUv);
+    // 脚垫外形：纹样画布上垫子之外的像素是透明的，这里按 alpha 抠掉，
+    // 剪影与 sim 层（泥沙只长在垫子上）用的是同一份多边形
+    if (baseTex.a < 0.5) discard;
+    vec3 base = baseTex.rgb;
     vec4 A = texture2D(uTexA, vUv);
     vec4 B = texture2D(uTexB, vUv);
     vec4 C = texture2D(uTexC, vUv);
@@ -230,7 +234,7 @@ export function createCarpet(level) {
     const pattern = document.createElement('canvas');
     pattern.width = 1024;
     pattern.height = Math.max(256, Math.round((1024 * rect.h) / rect.w));
-    drawPattern(pattern.getContext('2d'), pattern.width, pattern.height, level.style);
+    drawPattern(pattern.getContext('2d'), pattern.width, pattern.height, level.style, { mat });
     const map = new THREE.CanvasTexture(pattern);
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 8;
