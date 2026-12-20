@@ -4,7 +4,7 @@
  */
 import { GRID } from '../sim/levels.js';
 import { buildDirt } from '../sim/dirt.js';
-import { matRegions } from '../sim/mats.js';
+import { matRegions, matOutline } from '../sim/mats.js';
 
 function rngFrom(seed) {
   let a = seed | 0;
@@ -401,60 +401,338 @@ function drawBigWool(ctx, rnd) {
   speckle(ctx, rnd, 1600, 0.08);
 }
 
-/* ── 7. PET 汽车脚垫 ────────────────────────── */
-function drawPet(ctx, rnd) {
-  ctx.fillStyle = '#2C2C30';
-  fillRectN(ctx, 0, 0, 1, 1);
-  // 绒面纤维底
-  for (let i = 0; i < 2800; i++) {
-    const x = rnd();
-    const y = rnd();
-    const a = -Math.PI / 2 + (rnd() - 0.5) * 1.1;
-    ctx.strokeStyle = rnd() > 0.5 ? 'rgba(126,128,136,0.15)' : 'rgba(10,10,12,0.30)';
-    ctx.lineWidth = 0.0026 + rnd() * 0.0022;
+/* ── 汽车脚垫：红底波斯印花（issue #2，参考实物商品） ── */
+
+/**
+ * 商品实测配色（Kjdfhk 红底东方波斯纹 4 件套汽车脚垫，ASIN B0DL5YCQH8）。
+ * 印花是「平涂 + 奶油色勾边」的插画风格，不是写实织造。
+ */
+const CARPET_COLORS = {
+  ground: '#7C0D15', // 深红地
+  shade: '#4A070C', // 暗红（描边 / 阴影）
+  cream: '#DCC79C', // 奶油色（勾边 / 角饰）
+  tan: '#BE9B72', // 米金（边框带）
+  gold: '#CFAE74', // 金（团花）
+  ink: '#241309', // 墨褐（轮廓线 / 团花底）
+  olive: '#4E5F42', // 橄榄绿（枝叶）
+  rose: '#B85F63', // 玫瑰粉（花瓣）
+  binding: '#121214', // 黑色针织包边
+};
+
+/**
+ * 脚垫外形 → 物理坐标：x = 0..1（垫宽），y = 0..ar（同样以垫宽为单位）。
+ * 画布 y 向下，而 gy0（靠相机 = 脚跟端）在画布底部，所以 y 取 1 - t。
+ */
+export function matPhysicalOutline(mat, ar) {
+  const o = matOutline(mat);
+  if (!o) return null;
+  return o.map((p) => ({ x: p.x, y: (1 - p.y) * ar }));
+}
+
+function tracePath(ctx, pts) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+}
+
+/** 一朵小花：波斯团花的基本单元（玫瑰粉瓣 + 奶油瓣 + 金心） */
+function carpetFlower(ctx, cx, cy, r, c, n = 6) {
+  for (let k = 0; k < n; k++) {
+    const a = (Math.PI * 2 * k) / n + 0.2;
+    ctx.fillStyle = c.rose;
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(a) * 0.010, y + Math.sin(a) * 0.008);
-    ctx.stroke();
+    ctx.ellipse(cx + Math.cos(a) * r * 0.68, cy + Math.sin(a) * r * 0.68, r * 0.52, r * 0.3, a, 0, Math.PI * 2);
+    ctx.fill();
+    const b = a + Math.PI / n;
+    ctx.fillStyle = c.cream;
+    ctx.beginPath();
+    ctx.ellipse(cx + Math.cos(b) * r * 0.54, cy + Math.sin(b) * r * 0.54, r * 0.36, r * 0.2, b, 0, Math.PI * 2);
+    ctx.fill();
   }
-  // 防滑钉纹：规则圆点阵列
-  const cols = 13;
-  const rows = 9;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const cx = (c + 0.5) / cols;
-      const cy = (r + 0.5) / rows;
+  ctx.fillStyle = c.gold;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = c.ink;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.14, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** 橄榄绿小枝 */
+function carpetSprig(ctx, x, y, len, ang, c) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.strokeStyle = c.olive;
+  ctx.lineWidth = len * 0.05;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(len * 0.5, -len * 0.18, len, 0);
+  ctx.stroke();
+  ctx.fillStyle = c.olive;
+  for (let k = 1; k <= 3; k++) {
+    const t = k / 4;
+    const px = len * t;
+    const py = -len * 0.14 * Math.sin(Math.PI * t);
+    ctx.beginPath();
+    ctx.ellipse(px, py, len * 0.12, len * 0.05, -0.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(px, py, len * 0.12, len * 0.05, 0.55, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** 小碎花：满地纹样的基本单元（奶油色菱形 + 墨色勾边） */
+function carpetSpeck(ctx, x, y, r, c) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.lineTo(x + r, y);
+  ctx.lineTo(x, y + r);
+  ctx.lineTo(x - r, y);
+  ctx.closePath();
+  ctx.fillStyle = c.cream;
+  ctx.fill();
+  ctx.strokeStyle = c.ink;
+  ctx.lineWidth = r * 0.4;
+  ctx.stroke();
+}
+
+/**
+ * 中央团花：波斯菱形团花——四个尖角，边是**内凹**的（经典「花萼形」）。
+ * 四条边各用一段二次曲线，控制在中心方向内收。
+ */
+function carpetMedallionPath(ctx, cx, cy, rx, ry) {
+  const pts = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ];
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % 4];
+    const ax = cx + a[0] * rx;
+    const ay = cy + a[1] * ry;
+    const bx = cx + b[0] * rx;
+    const by = cy + b[1] * ry;
+    const mx = (ax + bx) / 2;
+    const my = (ay + by) / 2;
+    // 控制点往中心内收 → 边内凹
+    const k = 0.13;
+    const ctrlX = mx + (cx - mx) * k;
+    const ctrlY = my + (cy - my) * k;
+    if (i === 0) ctx.moveTo(ax, ay);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, bx, by);
+  }
+  ctx.closePath();
+}
+
+/**
+ * 汽车脚垫纹样。
+ *
+ * 商品是「涤纶短绒 + 橡胶底」的印花脚垫：波斯纹样印在绒面上，
+ * 四周一圈黑色针织包边，毯面压着一层防滑钉。
+ *
+ * 纹样按波斯地毯的经典构成拆（由外向内）：
+ *   黑色包边 → 窄边框带（米金底 + 重复小纹）→ 深红地
+ *   → 四角奶油色角饰（spandrel）→ 中央菱形团花 → 轴线小团花 → 满地散花
+ *
+ * opts:
+ *   w, h   画布尺寸（像素）
+ *   ar     画布高 / 宽
+ *   mat    脚垫区域定义（有外形时按外形裁剪，剪影与 sim 层一致）
+ */
+function drawCarpetPrint(ctx, rnd, opts = {}) {
+  const w = opts.w || 512;
+  const ar = opts.ar || 1;
+  const c = CARPET_COLORS;
+  const outline =
+    opts.mat && matPhysicalOutline(opts.mat, ar)
+      ? matPhysicalOutline(opts.mat, ar)
+      : [
+          { x: 0, y: 0 },
+          { x: 1, y: 0 },
+          { x: 1, y: ar },
+          { x: 0, y: ar },
+        ];
+
+  ctx.save();
+  // 1 单位 = 1 个垫宽，各向同性：这样画出来的圆在世界里也是圆的
+  ctx.setTransform(w, 0, 0, w, 0, 0);
+
+  const bw = 0.07; // 边框带宽度
+  const bind = 0.05; // 黑色包边宽度
+
+  ctx.save();
+  tracePath(ctx, outline);
+  ctx.clip();
+
+  // ── 底色：深红地
+  ctx.fillStyle = c.ground;
+  ctx.fillRect(0, 0, 1, ar);
+
+  const fx0 = bw + 0.02;
+  const fx1 = Math.max(fx0 + 0.05, 1 - bw - 0.02);
+  const fy0 = bw + 0.02;
+  const fy1 = Math.max(fy0 + 0.05, ar - bw - 0.02);
+  const fcx = (fx0 + fx1) / 2;
+  const fcy = (fy0 + fy1) / 2;
+
+  // ── 满地碎花：实物是很密的一层「碎花 + 藤蔓」，分三层铺
+  // 1) 最密的小菱花（底噪）
+  const step = 0.038;
+  let row = 0;
+  for (let y = fy0 + step * 0.6; y < fy1; y += step * 0.85, row++) {
+    for (let x = fx0 + (row % 2 ? step * 0.5 : 0); x < fx1; x += step) {
+      carpetSpeck(ctx, x + (rnd() - 0.5) * step * 0.5, y + (rnd() - 0.5) * step * 0.5, 0.0068 + rnd() * 0.0028, c);
+    }
+  }
+  // 2) 错行的小藤蔓（把底噪连成花藤的感觉）
+  const vine = 0.088;
+  row = 0;
+  for (let y = fy0 + vine * 0.55; y < fy1; y += vine * 0.92, row++) {
+    for (let x = fx0 + (row % 2 ? vine * 0.5 : 0); x < fx1; x += vine) {
+      ctx.strokeStyle = 'rgba(36,19,9,0.55)';
+      ctx.lineWidth = 0.0032;
       ctx.beginPath();
-      ctx.arc(cx, cy, 0.0155, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.moveTo(x - vine * 0.16, y);
+      ctx.quadraticCurveTo(x, y - vine * 0.16, x + vine * 0.16, y);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(220,199,156,0.5)';
+      ctx.lineWidth = 0.0022;
+      ctx.stroke();
+    }
+  }
+  // 3) 错行的大朵花
+  const big = 0.115;
+  row = 0;
+  for (let y = fy0 + big * 0.7; y < fy1; y += big, row++) {
+    for (let x = fx0 + (row % 2 ? big * 0.5 : 0); x < fx1; x += big) {
+      carpetFlower(ctx, x, y, 0.0135 + rnd() * 0.004, c, 6);
+    }
+  }
+
+  // ── 四角奶油色角饰（spandrel）：角块 + 花束
+  const spR = Math.min((fx1 - fx0) * 0.4, (fy1 - fy0) * 0.4);
+  const corners = [
+    [fx0, fy0, 1, 1],
+    [fx1, fy0, -1, 1],
+    [fx0, fy1, 1, -1],
+    [fx1, fy1, -1, -1],
+  ];
+  for (const [cx, cy, sx, sy] of corners) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + sx * spR, cy);
+    ctx.quadraticCurveTo(cx, cy, cx, cy + sy * spR);
+    ctx.closePath();
+    ctx.fillStyle = c.cream;
+    ctx.fill();
+    ctx.strokeStyle = c.ink;
+    ctx.lineWidth = 0.005;
+    ctx.stroke();
+    // 角里的花束
+    carpetFlower(ctx, cx + sx * spR * 0.42, cy + sy * spR * 0.42, spR * 0.16, c, 6);
+    carpetFlower(ctx, cx + sx * spR * 0.62, cy + sy * spR * 0.26, spR * 0.11, c, 5);
+    carpetFlower(ctx, cx + sx * spR * 0.24, cy + sy * spR * 0.6, spR * 0.1, c, 5);
+    ctx.restore();
+  }
+
+  // ── 中央团花：菱形 + 波状边（波斯团花的经典形）
+  const mrx = (fx1 - fx0) * 0.27;
+  const mry = (fy1 - fy0) * 0.24;
+  carpetMedallionPath(ctx, fcx, fcy, mrx, mry);
+  ctx.fillStyle = c.ink;
+  ctx.fill();
+  ctx.strokeStyle = c.cream;
+  ctx.lineWidth = 0.007;
+  ctx.stroke();
+  // 团花内层
+  carpetMedallionPath(ctx, fcx, fcy, mrx * 0.72, mry * 0.72);
+  ctx.fillStyle = c.ground;
+  ctx.fill();
+  ctx.strokeStyle = c.gold;
+  ctx.lineWidth = 0.0045;
+  ctx.stroke();
+  carpetFlower(ctx, fcx, fcy, mrx * 0.26, c, 8);
+
+  // ── 轴线上的小团花（中央团花上下各一个）
+  const axStep = mry * 1.08;
+  for (const s of [-1, 1]) {
+    const ry = fcy + s * axStep;
+    if (ry < fy0 + 0.03 || ry > fy1 - 0.03) continue;
+    ctx.strokeStyle = c.gold;
+    ctx.lineWidth = 0.0035;
+    ctx.beginPath();
+    ctx.moveTo(fcx, fcy + s * mry * 0.6);
+    ctx.quadraticCurveTo(fcx + 0.025 * s, ry, fcx, ry);
+    ctx.stroke();
+    carpetFlower(ctx, fcx, ry, 0.024, c, 6);
+  }
+
+  // ── 边框带：米金底 + 一串深色小菱纹 + 两侧细墨线
+  ctx.save();
+  tracePath(ctx, outline);
+  ctx.lineWidth = bw * 2;
+  ctx.strokeStyle = c.tan;
+  ctx.stroke();
+  ctx.lineWidth = 0.009;
+  ctx.strokeStyle = 'rgba(36,19,9,0.75)';
+  ctx.setLineDash([0.009, 0.013]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.lineWidth = 0.0022;
+  ctx.strokeStyle = 'rgba(36,19,9,0.9)';
+  ctx.stroke();
+  ctx.restore();
+
+  // ── 防滑钉：规则点阵，压在印花上面
+  const scol = Math.max(8, Math.round(1 / 0.06));
+  const srow = Math.max(8, Math.round(ar / 0.06));
+  for (let r = 0; r < srow; r++) {
+    for (let q = 0; q < scol; q++) {
+      const cx = (q + 0.5) / scol;
+      const cy = (r + 0.5) / srow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 0.006, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(18,8,8,0.30)';
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(cx - 0.004, cy - 0.004, 0.0115, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(176,179,188,0.13)';
+      ctx.arc(cx - 0.002, cy - 0.002, 0.004, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,214,160,0.16)';
       ctx.fill();
     }
   }
-  // 中央压印标识块
+
+  // ── 短绒质感：横向织纹 + 颗粒
+  ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+  ctx.lineWidth = 0.0025;
+  for (let y = 0; y < ar; y += 0.006) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(1, y);
+    ctx.stroke();
+  }
+  ctx.restore(); // 结束 clip
+
+  // ── 黑色针织包边（沿轮廓压一圈，最后画，压住印花）
   ctx.save();
-  ctx.translate(0.5, 0.5);
-  ctx.rotate(-0.06);
-  ctx.fillStyle = 'rgba(214,182,120,0.30)';
-  ctx.fillRect(-0.19, -0.035, 0.38, 0.07);
-  ctx.strokeStyle = 'rgba(214,182,120,0.16)';
-  ctx.lineWidth = 0.004;
-  ctx.strokeRect(-0.21, -0.055, 0.42, 0.11);
+  tracePath(ctx, outline);
+  ctx.lineWidth = bind * 2;
+  ctx.strokeStyle = c.binding;
+  ctx.stroke();
+  ctx.lineWidth = bind * 2 - 0.01;
+  ctx.strokeStyle = 'rgba(90,90,96,0.55)';
+  ctx.stroke();
   ctx.restore();
-  // 边缘包边 + 缝线
-  frame(ctx, { bw: 0.055, fill: '#1A1A1D' });
-  ctx.strokeStyle = 'rgba(190,192,200,0.22)';
-  ctx.lineWidth = 0.0035;
-  ctx.strokeRect(0.042, 0.042, 0.916, 0.916);
-  ctx.setLineDash([0.012, 0.012]);
-  ctx.strokeStyle = 'rgba(214,182,120,0.34)';
-  ctx.lineWidth = 0.0035;
-  ctx.strokeRect(0.026, 0.026, 0.948, 0.948);
-  ctx.setLineDash([]);
-  speckle(ctx, rnd, 900, 0.07);
+
+  ctx.restore();
 }
 
 const STYLES = {
@@ -464,18 +742,21 @@ const STYLES = {
   shag: drawShag,
   persian: drawPersian,
   bigwool: drawBigWool,
-  pet: drawPet,
+  carmat: drawCarpetPrint,
 };
 
 export const STYLE_IDS = Object.keys(STYLES);
 
-/** 把纹样画到 ctx（w×h CSS 像素） */
-export function drawPattern(ctx, w, h, style) {
+/**
+ * 把纹样画到 ctx（w×h CSS 像素）。
+ * opts.mat 传入脚垫区域时，纹样会按该垫的外形裁剪（剪影与 sim 层一致）。
+ */
+export function drawPattern(ctx, w, h, style, opts = {}) {
   ctx.save();
   ctx.clearRect(0, 0, w, h);
   ctx.scale(w, h);
   const fn = STYLES[style] || drawSisal;
-  fn(ctx, rngFrom(1777));
+  fn(ctx, rngFrom(1777), { ...opts, w, h, ar: h / Math.max(1, w) });
   ctx.restore();
 }
 
@@ -517,7 +798,7 @@ export const DARK_PALETTE = {
   mud: [0.6, 0.52, 0.38],
 };
 export function dirtPalette(level) {
-  return level && (level.style === 'persian' || level.style === 'bigwool' || level.style === 'pet')
+  return level && (level.style === 'persian' || level.style === 'bigwool' || level.style === 'carmat')
     ? DARK_PALETTE
     : LIGHT_PALETTE;
 }
@@ -628,16 +909,44 @@ export function renderCarpetPreview(canvas, level, world = null) {
     ctx.fillStyle = '#4A4640';
     ctx.fillRect(0, 0, w, h);
     const pal = dirtPalette(level);
+    // 缩略图画布比例未必等于关卡比例，按关卡的世界尺寸等比摆放（居中留边），
+    // 免得脚垫外形被拉扁——脚垫的外形是这关的重要信息。
+    // 注意关卡的 128×128 网格在世界坐标里不是正方形（1.4m × 1.3m），
+    // 所以要按世界尺寸换算，不能直接按网格比例拉。
+    const lw = level.size.w || 1;
+    const lh = level.size.h || 1;
+    const scale = Math.min(w / lw, h / lh);
+    const worldW = lw * scale;
+    const worldH = lh * scale;
+    const ox = (w - worldW) / 2;
+    const oy = (h - worldH) / 2;
     for (const m of mats) {
-      const mw = Math.max(8, Math.round((m.gx1 - m.gx0) / GRID * w));
-      const mh = Math.max(8, Math.round((m.gy1 - m.gy0) / GRID * h));
+      const mw = Math.max(8, Math.round(((m.gx1 - m.gx0) / GRID) * worldW));
+      const mh = Math.max(8, Math.round(((m.gy1 - m.gy0) / GRID) * worldH));
       const off = document.createElement('canvas');
       off.width = mw;
       off.height = mh;
       const octx = off.getContext('2d');
-      drawPattern(octx, mw, mh, level.style);
+      drawPattern(octx, mw, mh, level.style, { mat: m });
+      // 状态叠加也要限制在垫子外形内，否则会画到缝隙里的车厢地板上
+      octx.save();
+      const outline = matPhysicalOutline(m, mh / mw);
+      if (outline) {
+        octx.beginPath();
+        octx.moveTo(outline[0].x * mw, outline[0].y * mh);
+        for (let i = 1; i < outline.length; i++) {
+          octx.lineTo(outline[i].x * mw, outline[i].y * mh);
+        }
+        octx.closePath();
+        octx.clip();
+      }
       drawStateOverlay(octx, mw, mh, arrays, pal, m);
-      ctx.drawImage(off, Math.round((m.gx0 / GRID) * w), Math.round((m.gy0 / GRID) * h));
+      octx.restore();
+      ctx.drawImage(
+        off,
+        Math.round(ox + (m.gx0 / GRID) * worldW),
+        Math.round(oy + (m.gy0 / GRID) * worldH)
+      );
     }
     return canvas;
   }

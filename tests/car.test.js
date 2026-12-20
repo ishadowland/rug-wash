@@ -3,10 +3,11 @@ import { World, P } from '../src/sim/world.js';
 import { LEVELS, GRID } from '../src/sim/levels.js';
 import { getLevel } from '../src/sim/levels.js';
 import { getMaterial, materialSensitivity } from '../src/sim/materials.js';
-import { cellInMats, matRegions } from '../src/sim/mats.js';
+import { cellInMat, cellInMats, matOutline, matRegions } from '../src/sim/mats.js';
 import { DEFAULT_STEPS, CAR_STEPS, stepsForLevel } from '../src/sim/steps.js';
 import { toolRadius } from '../src/sim/tools.js';
 import { VOICES } from '../src/audio/audio.js';
+import { buildDirt } from '../src/sim/dirt.js';
 
 const N = GRID;
 const car = getLevel('car');
@@ -342,5 +343,105 @@ describe('高压洗车机的音色（issue #2，衔接 issue #5 的 VOICES 多�
     // 泵机是低频
     expect(v.osc[0].freq).toBeLessThan(100);
     // 引擎侧「音轨层数 = 配方层数」的一致性由 tests/audio.test.js 的通用循环覆盖
+  });
+});
+
+describe('car level: 脚垫外形（参考实物商品）', () => {
+  const mats = matRegions(car);
+  const frontL = mats.find((m) => m.id === 'front-left');
+  const frontR = mats.find((m) => m.id === 'front-right');
+  const rear = mats.find((m) => m.id === 'rear');
+
+  /** 水平线 y=t 与多边形相交处的 x 范围（多边形顶点稀疏，要按边求交） */
+  function spanAt(outline, t) {
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i < outline.length; i++) {
+      const a = outline[i];
+      const b = outline[(i + 1) % outline.length];
+      if (a.y === b.y) continue;
+      if (a.y > t === b.y > t) continue;
+      const x = a.x + ((b.x - a.x) * (t - a.y)) / (b.y - a.y);
+      min = Math.min(min, x);
+      max = Math.max(max, x);
+    }
+    return { min, max, width: max > min ? max - min : 0 };
+  }
+
+  const widthAt = (outline, t) => spanAt(outline, t).width;
+
+  it('三块垫子都有外形多边形', () => {
+    for (const m of mats) {
+      const o = matOutline(m);
+      expect(o).toBeTruthy();
+      expect(o.length).toBeGreaterThan(20);
+      for (const p of o) {
+        expect(p.x).toBeGreaterThanOrEqual(-0.01);
+        expect(p.x).toBeLessThanOrEqual(1.01);
+        expect(p.y).toBeGreaterThanOrEqual(-0.01);
+        expect(p.y).toBeLessThanOrEqual(1.01);
+      }
+    }
+  });
+
+  it('前排：脚跟端宽、脚尖端窄（实物 37.3cm → 29.4cm，顶宽约 0.78）', () => {
+    const o = matOutline(frontL);
+    const heel = widthAt(o, 0.04);
+    const toe = widthAt(o, 0.96);
+    expect(heel).toBeGreaterThan(0.8);
+    expect(toe / heel).toBeGreaterThan(0.6);
+    expect(toe / heel).toBeLessThan(0.88);
+  });
+
+  it('前排左右两块互为镜像', () => {
+    const a = matOutline(frontL);
+    const b = matOutline(frontR);
+    expect(a.length).toBe(b.length);
+    for (let i = 0; i < a.length; i++) {
+      expect(b[i].x).toBeCloseTo(1 - a[i].x, 6);
+      expect(b[i].y).toBeCloseTo(a[i].y, 6);
+    }
+  });
+
+  it('前排内侧靠踏板一端有让位缺口', () => {
+    // 驾驶位：内侧是 x 接近 1 的一侧；缺口处该侧的横向边界要明显内收
+    const o = matOutline(frontL);
+    const edgeAt = (t) => spanAt(o, t).max;
+    expect(edgeAt(0.76)).toBeLessThan(edgeAt(0.5) - 0.05);
+    expect(edgeAt(0.76)).toBeLessThan(edgeAt(0.98) - 0.05);
+  });
+
+  it('后排一整块：四角大圆角，接近矩形', () => {
+    const o = matOutline(rear);
+    const xs = o.map((p) => p.x);
+    const ys = o.map((p) => p.y);
+    expect(Math.min(...xs)).toBeCloseTo(0, 3);
+    expect(Math.max(...xs)).toBeCloseTo(1, 3);
+    expect(Math.min(...ys)).toBeCloseTo(0, 3);
+    expect(Math.max(...ys)).toBeCloseTo(1, 3);
+    // 圆角：角上不该有顶点（顶点被切掉了）
+    const corner = o.filter((p) => p.x < 0.02 && p.y < 0.02);
+    expect(corner.length).toBe(0);
+  });
+
+  it('外形之外的格子不算在垫子上（泥沙不会长到车厢地板上）', () => {
+    // 前排垫子的「脚尖端外侧角」矩形区内、外侧那格应当不在垫子上
+    const gx = frontL.gx0 + 1;
+    const gy = frontL.gy1 - 2;
+    expect(cellInMat(frontL, gx, gy)).toBe(false);
+    expect(cellInMats(car, gx, gy)).toBe(false);
+    // 脚跟端内侧那格应当在垫子上
+    expect(cellInMat(frontL, frontL.gx1 - 2, frontL.gy0 + 2)).toBe(true);
+  });
+
+  it('泥沙只长在垫子外形之内', () => {
+    const d = buildDirt(car);
+    for (let gy = 0; gy < N; gy++) {
+      for (let gx = 0; gx < N; gx++) {
+        const v = d.mud[gy * N + gx];
+        if (v <= 0) continue;
+        expect(cellInMats(car, gx, gy)).toBe(true);
+      }
+    }
   });
 });
