@@ -18,6 +18,7 @@ import {
   zoomCameraRig,
   resetCameraRig,
 } from './cameraRig.js';
+import { TOOL_FORWARD_Z, cameraBasis, toolYaw } from './toolRig.js';
 
 const N = GRID;
 const BASE_TARGET_Z = -0.02;
@@ -260,6 +261,8 @@ function buildToolModels() {
 
   for (const key of Object.keys(models)) {
     models[key].visible = false;
+    // YXZ：先绕 Y 做「朝向相机」的偏航，再在工具自身坐标系里做按压 / 移动倾斜（issue #15）
+    models[key].rotation.order = 'YXZ';
     root.add(models[key]);
   }
   return { root, models };
@@ -701,7 +704,8 @@ export function createGameScene(container, level) {
     } else if (tool === 'spray') {
       const det = DETERGENTS[state.detergent] || DETERGENTS.general;
       const R = (toolRadius('spray') / N) * w; // 喷雾覆盖半径（世界坐标）
-      // (a) 雾滴：从喷口出发、落在覆盖圆内，形成看得见的锥形射流（issue #10）
+      const basis = cameraBasis(rig.az);
+      // (a) 雾滴：从喷口（相机一侧）出发、落在覆盖圆内，形成看得见的锥形射流（issue #10 / #15）
       spawnAcc.mist += dt * 120 * reduceK;
       while (spawnAcc.mist >= 1) {
         spawnAcc.mist--;
@@ -709,8 +713,10 @@ export function createGameScene(container, level) {
         const rr = Math.sqrt(Math.random()) * R;
         const tx = px + Math.cos(a) * rr;
         const tz = pz + Math.sin(a) * rr;
-        const ox = px + (Math.random() - 0.5) * 0.04;
-        const oz = pz + 0.11 + (Math.random() - 0.5) * 0.03;
+        const jx = (Math.random() - 0.5) * 0.04;
+        const jz = (Math.random() - 0.5) * 0.04;
+        const ox = px + basis.back.x * 0.11 + jx;
+        const oz = pz + basis.back.z * 0.11 + jz;
         const oy = 0.24 + (Math.random() - 0.5) * 0.04;
         const T = 0.15 + Math.random() * 0.07;
         particles.spawn({
@@ -839,20 +845,25 @@ export function createGameScene(container, level) {
         });
       }
     } else if (tool === 'washer') {
-      // 高压水柱：从喷嘴斜向下打，落地后溅开（issue #2）
+      // 高压水柱：从喷嘴（视野正前方一侧）斜向下打，落地后溅开（issue #2 / #15 随相机朝向）
+      const basis = cameraBasis(rig.az);
       spawnAcc.jet += dt * 170 * reduceK;
       while (spawnAcc.jet >= 1) {
         spawnAcc.jet--;
         const a = (Math.random() - 0.5) * 0.55;
         const r = 0.02 + Math.random() * 0.09;
         const ground = Math.random() < 0.4;
+        const lat = Math.sin(a) * r;
+        const fOff = 0.2 + Math.cos(a) * r * 0.6;
+        const vf = Math.cos(a) * (ground ? 1.2 : 0.7) + 0.25;
+        const vl = Math.sin(a) * (ground ? 1.4 : 0.9);
         particles.spawn({
-          x: px + Math.sin(a) * r,
+          x: px + basis.fwd.x * fOff + basis.right.x * lat,
           y: ground ? 0.03 + Math.random() * 0.03 : 0.16 + Math.random() * 0.05,
-          z: pz + 0.2 + Math.cos(a) * r * 0.6,
-          vx: Math.sin(a) * (ground ? 1.4 : 0.9),
+          z: pz + basis.fwd.z * fOff + basis.right.z * lat,
+          vx: basis.fwd.x * vf + basis.right.x * vl,
           vy: ground ? 0.5 + Math.random() * 0.5 : -1.9 - Math.random() * 1.2,
-          vz: Math.cos(a) * (ground ? 1.2 : 0.7) + 0.25,
+          vz: basis.fwd.z * vf + basis.right.z * vl,
           life: ground ? 0.22 + Math.random() * 0.14 : 0.14 + Math.random() * 0.07,
           size: 0.013 + Math.random() * 0.015,
           color: [0.8, 0.91, 1],
@@ -961,19 +972,32 @@ export function createGameScene(container, level) {
 
     const model = tools.models[state.toolId];
     if (model) {
+      const az = rig.az;
+      const basis = cameraBasis(az);
       const hover = state.down ? 0.0 : 0.13;
-      // 喷壶（issue #10）：瓶身后撤一点，瓶口倾斜后正好对着指针处喷
-      const zOff = state.toolId === 'spray' ? -0.3 : 0;
-      model.position.set(state.toolX, hover + Math.sin(state.bob) * 0.008, state.toolZ + zOff);
+      // 喷壶（issue #10 / #15）：瓶身向相机一侧后撤一点，瓶口向前倾斜正好对着指针处喷
+      const backOff = state.toolId === 'spray' ? 0.34 : 0;
+      model.position.set(
+        state.toolX + basis.back.x * backOff,
+        hover + Math.sin(state.bob) * 0.008,
+        state.toolZ + basis.back.z * backOff
+      );
+      // 朝向随相机：把手 / 机身靠近相机，工作端指向视野正前方（issue #15）
+      const yaw = toolYaw(az, state.toolId);
       const sp = Math.min(1, (st.speed || 0) / 2.2);
       let targetTiltX = state.down ? 0.05 + sp * 0.05 : -0.04;
       let targetTiltZ = state.down ? -sp * 0.08 : 0.03;
       if (state.toolId === 'spray') {
-        // 喷瓶不再竖着：瓶口朝向毯面目标点（按下时倾得更低）
+        // 喷瓶不再竖着：瓶口朝视野前方倾斜（按下时倾得更低，对着指针处）
         targetTiltX = state.down ? 0.82 : 0.34;
         targetTiltZ = state.down ? -sp * 0.03 : 0.02;
+      } else if (TOOL_FORWARD_Z[state.toolId] > 0) {
+        // 模型工作端在 +Z 的工具已整体转 180°，倾斜符号同步翻转以保持原观感
+        targetTiltX = -targetTiltX;
+        targetTiltZ = -targetTiltZ;
       }
       const k = Math.min(1, dt * 10);
+      model.rotation.y = yaw;
       model.rotation.x += (targetTiltX - model.rotation.x) * k;
       model.rotation.z += (targetTiltZ - model.rotation.z) * k;
     }
@@ -983,6 +1007,7 @@ export function createGameScene(container, level) {
     jetGroup.visible = spraying;
     if (spraying) {
       jetGroup.position.set(state.toolX, 0, state.toolZ);
+      jetGroup.rotation.y = rig.az;
       jetConeMat.color.set(det.color);
       jetRingMat.color.set(det.color);
       const k = Math.min(1, dt * 12);
