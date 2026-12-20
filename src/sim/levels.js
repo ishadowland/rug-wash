@@ -95,7 +95,7 @@ export const LEVELS = [
     id: 'car',
     name: 'CARpet 脚垫',
     tagline: 'CAR 的脚垫、pet 的地毯——顺带还存了一整车泥。',
-    style: 'pet',
+    style: 'carmat',
     material: 'pet',
     hp: 170,
     dirtLabel: '重度',
@@ -106,10 +106,12 @@ export const LEVELS = [
     // 常见三厢轿车的脚垫比例：前排两块 + 后排一整块连体
     size: { w: 1.4, h: 1.3 },
     // 三块脚垫在 128×128 网格上的区域（gx0/gy0 起点，gx1/gy1 终点，右开区间）
+    // shape 决定轮廓：前排是「脚跟端宽、脚尖端窄 + 内侧让位缺口」的异形，
+    // 后排是四角大圆角的一整块（外形见 docs/CARPET_ART.md）
     mats: [
-      { id: 'front-left', gx0: 5, gy0: 3, gx1: 48, gy1: 72 },
-      { id: 'front-right', gx0: 80, gy0: 3, gx1: 123, gy1: 72 },
-      { id: 'rear', gx0: 5, gy0: 77, gx1: 123, gy1: 126 },
+      { id: 'front-left', shape: 'front-left', gx0: 5, gy0: 3, gx1: 48, gy1: 72 },
+      { id: 'front-right', shape: 'front-right', gx0: 80, gy0: 3, gx1: 123, gy1: 72 },
+      { id: 'rear', shape: 'rear', gx0: 5, gy0: 77, gx1: 123, gy1: 126 },
     ],
     // 汽车脚垫关卡多一件「高压洗车机」，按 6 键
     tools: ['vacuum', 'spray', 'brush', 'extract', 'dryer', 'washer'],
