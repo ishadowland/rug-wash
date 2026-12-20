@@ -1,3 +1,5 @@
+import { CAR_STEPS } from './steps.js';
+
 /**
  * 关卡定义。数值以本文件为准，改数值需同步 docs/PRD.md §3。
  * 坐标系：网格 GRID × GRID（128），x 向右，y 向下（对应地毯纹理的 uv）。
@@ -111,15 +113,8 @@ export const LEVELS = [
     ],
     // 汽车脚垫关卡多一件「高压洗车机」，按 6 键
     tools: ['vacuum', 'spray', 'brush', 'extract', 'dryer', 'washer'],
-    // 第一步换成「冲洗泥沙」
-    steps: [
-      { id: 'rinse', label: '冲洗泥沙', tool: 'washer' },
-      { id: 'spray', label: '少量清洁剂', tool: 'spray' },
-      { id: 'brush', label: '刷洗', tool: 'brush' },
-      { id: 'extract', label: '抽洗', tool: 'extract' },
-      { id: 'dry', label: '吹干', tool: 'dryer' },
-      { id: 'done', label: '验收', tool: null },
-    ],
+    // 汽车脚垫按真实流程：高压冲洗 → 清洁剂 → 刷洗 → 二次高压冲洗 → 吹干
+    steps: CAR_STEPS,
   },
 ];
 

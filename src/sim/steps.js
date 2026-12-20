@@ -13,12 +13,12 @@ export const DEFAULT_STEPS = [
   { id: 'done', label: '验收', tool: null },
 ];
 
-/** 汽车脚垫：第一步换成「冲洗泥沙」，其余判定逻辑与默认一致 */
+/** 汽车脚垫：高压冲洗 → 清洁剂 → 刷洗 → 二次高压冲洗 → 吹干 */
 export const CAR_STEPS = [
   { id: 'rinse', label: '冲洗泥沙', tool: 'washer' },
-  { id: 'spray', label: '少量清洁剂', tool: 'spray' },
+  { id: 'spray', label: '清洁剂', tool: 'spray' },
   { id: 'brush', label: '刷洗', tool: 'brush' },
-  { id: 'extract', label: '抽洗', tool: 'extract' },
+  { id: 'rinse2', label: '二次冲洗', tool: 'washer' },
   { id: 'dry', label: '吹干', tool: 'dryer' },
   { id: 'done', label: '验收', tool: null },
 ];

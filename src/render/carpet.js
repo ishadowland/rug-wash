@@ -119,9 +119,70 @@ const FRAG = /* glsl */ `
   }
 `;
 
+/** 圆角矩形 Shape（local XY，居中） */
+function roundedRectShape(width, height, radius) {
+  const x = -width / 2;
+  const y = -height / 2;
+  const r = Math.min(radius, width / 2, height / 2);
+  const s = new THREE.Shape();
+  s.moveTo(x + r, y);
+  s.lineTo(x + width - r, y);
+  s.quadraticCurveTo(x + width, y, x + width, y + r);
+  s.lineTo(x + width, y + height - r);
+  s.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  s.lineTo(x + r, y + height);
+  s.quadraticCurveTo(x, y + height, x, y + height - r);
+  s.lineTo(x, y + r);
+  s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+/**
+ * 汽车脚垫的实测轮廓（issue #2 反馈）：
+ * 前排两块是上窄下宽的圆角梯形（贴合脚窝），后排是更大的圆角连体垫。
+ * 坐标与 PlaneGeometry 一致（中心为原点，y+ 远离相机）。
+ */
+function matOutlineShape(rect, mat, inset = 0) {
+  const hw = Math.max(0.02, rect.w / 2 - inset);
+  const hh = Math.max(0.02, rect.h / 2 - inset);
+  const isRear = mat && mat.id === 'rear';
+  const topW = hw * (isRear ? 0.955 : 0.88);
+  const botW = hw * (isRear ? 0.965 : 0.985);
+  const rTop = Math.min(topW, hh * 2) * (isRear ? 0.12 : 0.2);
+  const rBot = Math.min(botW, hh * 2) * (isRear ? 0.12 : 0.27);
+  const yTop = hh;
+  const yBot = -hh;
+  const s = new THREE.Shape();
+  s.moveTo(-topW + rTop, yTop);
+  s.lineTo(topW - rTop, yTop);
+  s.quadraticCurveTo(topW, yTop, topW, yTop - rTop);
+  s.lineTo(botW, yBot + rBot);
+  s.quadraticCurveTo(botW, yBot, botW - rBot, yBot);
+  s.lineTo(-botW + rBot, yBot);
+  s.quadraticCurveTo(-botW, yBot, -botW, yBot + rBot);
+  s.lineTo(-topW, yTop - rTop);
+  s.quadraticCurveTo(-topW, yTop, -topW + rTop, yTop);
+  return s;
+}
+
+/** 把几何体顶点的 uv 映射到该脚垫对应的全局网格子区域（拾取与状态纹理共用） */
+function mapMatUV(geo, rect, mat, N) {
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  if (!uv) return;
+  for (let i = 0; i < pos.count; i++) {
+    const lx = pos.getX(i);
+    const ly = pos.getY(i);
+    const u = Math.max(0, Math.min(1, (lx + rect.w / 2) / rect.w));
+    const v = Math.max(0, Math.min(1, (rect.h / 2 - ly) / rect.h));
+    uv.setXY(i, (mat.gx0 + u * (mat.gx1 - mat.gx0)) / N, (mat.gy0 + v * (mat.gy1 - mat.gy0)) / N);
+  }
+  uv.needsUpdate = true;
+}
+
 /**
  * 建一块（或多块）地毯。
- * 返回的 meshes 数组顺序与 level.mats 一致；单块关卡只有一个元素。
+ * 返回的 meshes 数组包含所有可拾取网格（脚垫主体 + 高边）；单块关卡只有一个元素。
  */
 export function createCarpet(level) {
   const N = GRID;
@@ -152,7 +213,12 @@ export function createCarpet(level) {
 
   const pal = dirtPalette(level);
   const meshes = [];
+  const brushMeshes = [];
   const disposables = [];
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.9, metalness: 0.05 });
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x22262a, roughness: 0.94, metalness: 0.02 });
+  const padRidgeMat = new THREE.MeshStandardMaterial({ color: 0x30363b, roughness: 0.85, metalness: 0.05 });
+  disposables.push(rimMat, padMat, padRidgeMat);
   // 每块脚垫：网格区域 + 世界矩形
   const pieces = mats.length
     ? mats.map((m) => ({ mat: m, rect: matWorldRect(level, m) }))
@@ -170,22 +236,6 @@ export function createCarpet(level) {
     map.anisotropy = 8;
     map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
     disposables.push(map);
-
-    // 几何体分段数按脚垫大小给，密度与原来一致（每格 ~1 段）
-    const segX = mat ? Math.max(4, mat.w) : 128;
-    const segY = mat ? Math.max(4, mat.h) : 128;
-    const geo = new THREE.PlaneGeometry(rect.w, rect.h, segX, segY);
-
-    // 把 UV 映射到状态纹理的子区域（单块关卡就是整张 0..1）
-    if (mat) {
-      const uv = geo.attributes.uv;
-      for (let i = 0; i < uv.count; i++) {
-        const u = uv.getX(i);
-        const v = uv.getY(i);
-        uv.setXY(i, (mat.gx0 + u * (mat.gx1 - mat.gx0)) / N, (mat.gy0 + v * (mat.gy1 - mat.gy0)) / N);
-      }
-      uv.needsUpdate = true;
-    }
 
     const uniforms = {
       uMap: { value: map },
@@ -206,12 +256,90 @@ export function createCarpet(level) {
       vertexShader: VERT,
       fragmentShader: FRAG,
     });
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(rect.x, 0.02, rect.z);
-    mesh.userData.rect = rect;
-    disposables.push(geo, material);
-    meshes.push(mesh);
+    disposables.push(material);
+
+    if (mat) {
+      // 真实脚垫造型（issue #2 反馈）：轮廓绒面 + 高边包边 + 脚跟垫 + 后排中央通道凸起
+      const topGeo = new THREE.ShapeGeometry(matOutlineShape(rect, mat, 0.006), 12);
+      mapMatUV(topGeo, rect, mat, N);
+      const mesh = new THREE.Mesh(topGeo, material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(rect.x, 0.02, rect.z);
+      mesh.userData.rect = rect;
+      brushMeshes.push(mesh);
+      disposables.push(topGeo);
+
+      if (mat.id === 'rear') {
+        // 后排连体垫的中央隆起通道
+        const humpShape = roundedRectShape(rect.w * 0.26, rect.h * 0.62, rect.w * 0.11);
+        const humpGeo = new THREE.ExtrudeGeometry(humpShape, {
+          depth: 0.045,
+          bevelEnabled: true,
+          bevelThickness: 0.022,
+          bevelSize: 0.028,
+          bevelSegments: 3,
+          curveSegments: 8,
+        });
+        humpGeo.translate(0, rect.h * 0.12, 0.001);
+        mapMatUV(humpGeo, rect, mat, N);
+        const hump = new THREE.Mesh(humpGeo, material);
+        mesh.add(hump);
+        disposables.push(humpGeo);
+      } else {
+        // 前排脚垫脚跟加厚垫（带防滑横棱）
+        const padShape = roundedRectShape(rect.w * 0.38, rect.h * 0.24, rect.w * 0.07);
+        const padGeo = new THREE.ExtrudeGeometry(padShape, {
+          depth: 0.014,
+          bevelEnabled: true,
+          bevelThickness: 0.006,
+          bevelSize: 0.008,
+          bevelSegments: 2,
+          curveSegments: 6,
+        });
+        padGeo.translate(0, -rect.h * 0.2, 0.001);
+        const pad = new THREE.Mesh(padGeo, padMat);
+        pad.castShadow = false;
+        mesh.add(pad);
+        disposables.push(padGeo);
+        const ridgeGeo = new THREE.BoxGeometry(rect.w * 0.3, rect.h * 0.018, 0.008);
+        disposables.push(ridgeGeo);
+        for (let k = 0; k < 4; k++) {
+          const ridge = new THREE.Mesh(ridgeGeo, padRidgeMat);
+          ridge.position.set(0, -rect.h * (0.115 + k * 0.055), 0.025);
+          mesh.add(ridge);
+        }
+      }
+
+      // 高边包边：比绒面高出一圈的橡胶边框（可拾取，uv 同样映射到网格）
+      const rimShape = matOutlineShape(rect, mat, 0.002);
+      const rimW = Math.min(rect.w, rect.h) * 0.085;
+      rimShape.holes.push(matOutlineShape(rect, mat, Math.max(0.012, rimW)));
+      const rimGeo = new THREE.ExtrudeGeometry(rimShape, {
+        depth: 0.04,
+        bevelEnabled: true,
+        bevelThickness: 0.012,
+        bevelSize: 0.008,
+        bevelSegments: 2,
+        curveSegments: 8,
+      });
+      mapMatUV(rimGeo, rect, mat, N);
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.set(rect.x, 0.02, rect.z);
+      rim.userData.rect = rect;
+      rim.castShadow = true;
+      disposables.push(rimGeo);
+      meshes.push(mesh, rim);
+    } else {
+      const geo = new THREE.PlaneGeometry(rect.w, rect.h, 128, 128);
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(rect.x, 0.02, rect.z);
+      mesh.userData.rect = rect;
+      disposables.push(geo);
+      brushMeshes.push(mesh);
+      meshes.push(mesh);
+    }
   }
 
   function update(world) {
@@ -234,9 +362,9 @@ export function createCarpet(level) {
     texC.needsUpdate = true;
   }
 
-  /** 工具凹陷：只作用在指针所在的那块脚垫上 */
+  /** 工具凹陷：只作用在指针所在的那块脚垫上（高边橡胶 mesh 不参与 shader） */
   function setBrush(worldX, worldZ, strength) {
-    for (const mesh of meshes) {
+    for (const mesh of brushMeshes) {
       const r = mesh.userData.rect;
       const localX = worldX - r.x;
       const localY = r.z - worldZ;
@@ -250,7 +378,7 @@ export function createCarpet(level) {
   }
 
   function setTime(t) {
-    for (const mesh of meshes) {
+    for (const mesh of brushMeshes) {
       mesh.material.uniforms.uTime.value = t;
     }
   }
