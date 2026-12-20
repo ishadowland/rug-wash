@@ -159,10 +159,15 @@ describe('audio 拟真音效（issue #5）', () => {
     expect(() => engine.click()).not.toThrow();
   });
 
-  it('ensure() 建好 5 件工具的独立音轨 + 环境底噪，且重复调用复用同一上下文', () => {
+  it('ensure() 建好每件工具的独立音轨 + 环境底噪，且重复调用复用同一上下文', () => {
     const { engine, ctx } = setup();
     expect(engine.ready).toBe(true);
-    expect(Object.keys(engine.voices).sort()).toEqual(['brush', 'dryer', 'extract', 'spray', 'vacuum', 'washer']);
+    // 基础 5 件工具必须齐全；工具总数按关卡扩展（如 issue #2 的高压洗车机），
+    // 因此音轨集合按 VOICES 的键动态断言，而不是写死件数
+    for (const id of ['brush', 'dryer', 'extract', 'spray', 'vacuum']) {
+      expect(Object.keys(engine.voices)).toContain(id);
+    }
+    expect(Object.keys(engine.voices).sort()).toEqual(Object.keys(VOICES).sort());
     for (const id of Object.keys(VOICES)) {
       expect(engine.voices[id].noise.length).toBe(VOICES[id].noise.length);
       expect(engine.voices[id].osc.length).toBe(VOICES[id].osc.length);

@@ -107,10 +107,12 @@ export const VOICES = {
   washer: {
     label: '高压洗车机',
     noise: [
-      // 高压水柱：高频宽嘶
+      // 高压水柱：高频宽嘶（比喷雾更亮更薄）
       { gain: 0.4, hp: 1400, filter: { type: 'highpass', freq: 2400, q: 0.5 } },
       // 泵体与水管共鸣
       { gain: 0.2, filter: { type: 'lowpass', freq: 190, q: 0.8 } },
+      // 喷嘴压力脉动：柱塞泵的顿挫感（中频轻微颤动）
+      { gain: 0.09, filter: { type: 'bandpass', freq: 900, q: 2 }, tremolo: { rate: 5.4, depth: 0.35 } },
     ],
     osc: [
       // 柱塞泵电机：低频锯齿
