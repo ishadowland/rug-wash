@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { GRID } from '../sim/levels.js';
-import { matRegions, matWorldRect } from '../sim/mats.js';
+import { matOutline, matRegions, matWorldRect } from '../sim/mats.js';
 import { drawPattern, makeNoiseCanvas, dirtPalette } from './textures.js';
 
 const VERT = /* glsl */ `
@@ -142,34 +142,49 @@ function roundedRectShape(width, height, radius) {
 }
 
 /**
- * 汽车脚垫的实测轮廓（issue #2 反馈）：
- * 前排两块是上窄下宽的圆角梯形（贴合脚窝），后排是更大的圆角连体垫。
- * 坐标与 PlaneGeometry 一致（中心为原点，y+ 远离相机）。
+ * 汽车脚垫的 3D 轮廓（issue #2）。
+ *
+ * 直接取 sim 层的同一份多边形（`src/sim/mats.js` → `matOutline`），
+ * 所以「3D 剪影 / 贴图剪影 / 泥沙能长在哪」三者永远一致——
+ * 不会出现「看着在垫子上、其实刷不到」的格子。
+ *
+ * 轮廓取自实物商品：前排两块是脚跟端宽 / 脚尖端窄的梯形（收窄主要在
+ * 靠车门一侧），内侧靠踏板一端有让位缺口；后排是大圆角矩形。
+ * 坐标与 PlaneGeometry 一致（中心为原点，y+ 远离相机 = 脚尖端一侧）。
+ *
+ * inset 是内缩量（米），用于做高边包边的内圈。
  */
 function matOutlineShape(rect, mat, inset = 0) {
-  const hw = Math.max(0.02, rect.w / 2 - inset);
-  const hh = Math.max(0.02, rect.h / 2 - inset);
-  const isRear = mat && mat.id === 'rear';
-  const topW = hw * (isRear ? 0.955 : 0.88);
-  const botW = hw * (isRear ? 0.965 : 0.985);
-  const rTop = Math.min(topW, hh * 2) * (isRear ? 0.12 : 0.2);
-  const rBot = Math.min(botW, hh * 2) * (isRear ? 0.12 : 0.27);
-  const yTop = hh;
-  const yBot = -hh;
   const s = new THREE.Shape();
-  s.moveTo(-topW + rTop, yTop);
-  s.lineTo(topW - rTop, yTop);
-  s.quadraticCurveTo(topW, yTop, topW, yTop - rTop);
-  s.lineTo(botW, yBot + rBot);
-  s.quadraticCurveTo(botW, yBot, botW - rBot, yBot);
-  s.lineTo(-botW + rBot, yBot);
-  s.quadraticCurveTo(-botW, yBot, -botW, yBot + rBot);
-  s.lineTo(-topW, yTop - rTop);
-  s.quadraticCurveTo(-topW, yTop, -topW + rTop, yTop);
+  const pts = mat && mat.shape ? matOutline(mat, inset / rect.w) : null;
+  if (!pts) {
+    // 没有外形定义：退回整块矩形
+    const hw = Math.max(0.02, rect.w / 2 - inset);
+    const hh = Math.max(0.02, rect.h / 2 - inset);
+    s.moveTo(-hw, -hh);
+    s.lineTo(hw, -hh);
+    s.lineTo(hw, hh);
+    s.lineTo(-hw, hh);
+    s.closePath();
+    return s;
+  }
+  for (let i = 0; i < pts.length; i++) {
+    // 多边形是网格局部坐标（x: 0..1 对应 gx0..gx1，y: 0..1 对应 gy0..gy1）
+    const x = (pts[i].x - 0.5) * rect.w;
+    const y = (0.5 - pts[i].y) * rect.h; // y+ 远离相机 = 脚尖端
+    if (i === 0) s.moveTo(x, y);
+    else s.lineTo(x, y);
+  }
+  s.closePath();
   return s;
 }
 
-/** 把几何体顶点的 uv 映射到该脚垫对应的全局网格子区域（拾取与状态纹理共用） */
+/**
+ * 把几何体顶点的 uv 映射到该脚垫对应的全局网格子区域（拾取与状态纹理共用）。
+ *
+ * 局部 y+ 远离相机（= 脚尖端 = gy1 一侧），所以 v 要随 ly 增大而增大，
+ * 否则贴图会沿长度方向前后翻转（脚跟端的花纹会跑到脚尖端）。
+ */
 function mapMatUV(geo, rect, mat, N) {
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
@@ -178,7 +193,7 @@ function mapMatUV(geo, rect, mat, N) {
     const lx = pos.getX(i);
     const ly = pos.getY(i);
     const u = Math.max(0, Math.min(1, (lx + rect.w / 2) / rect.w));
-    const v = Math.max(0, Math.min(1, (rect.h / 2 - ly) / rect.h));
+    const v = Math.max(0, Math.min(1, (ly + rect.h / 2) / rect.h));
     uv.setXY(i, (mat.gx0 + u * (mat.gx1 - mat.gx0)) / N, (mat.gy0 + v * (mat.gy1 - mat.gy0)) / N);
   }
   uv.needsUpdate = true;

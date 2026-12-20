@@ -92,9 +92,10 @@ export function matRegions(level) {
  * 没有 shape 的脚垫返回 null，表示整块矩形。
  *
  * @param {{shape?: string|null, w: number, h: number}} mat
+ * @param {number} insetU 内缩量（归一化垫宽；0 = 不内缩）
  * @returns {{x: number, y: number}[]|null}
  */
-export function matOutline(mat) {
+export function matOutline(mat, insetU = 0) {
   if (!mat || !mat.shape) return null;
   let def = SHAPES[mat.shape];
   if (!def && mat.shape === 'front-right') {
@@ -109,8 +110,9 @@ export function matOutline(mat) {
 
   const ar = mat.h / Math.max(1, mat.w); // 长 / 宽
   const phys = def.points().map(([u, t]) => [u, t * ar]); // 物理空间：x 与 y 同量纲
-  const rounded = roundPoly(phys, def.radii);
-  return rounded.map((p) => ({ x: p.x, y: p.y / ar }));
+  let poly = roundPoly(phys, def.radii);
+  if (insetU > 0) poly = offsetPolygon(poly, insetU);
+  return poly.map((p) => ({ x: p.x, y: p.y / ar }));
 }
 
 /**
@@ -196,8 +198,51 @@ function roundPoly(pts, radii, seg = 6) {
   return out;
 }
 
-/** 射线法：点是否在多边形内 */
-function pointInPolygon(poly, x, y) {
+/**
+ * 多边形向内缩进（斜接 miter 拼接）。
+ * dist 用「垫宽」为单位；物理空间各向同性，所以缩进宽度处处相等。
+ */
+function offsetPolygon(poly, dist) {
+  const n = poly.length;
+  if (n < 3) return poly;
+  // 绕向：面积正 = 逆时针
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    area += a.x * b.y - b.x * a.y;
+  }
+  const sign = area >= 0 ? 1 : -1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p = poly[i];
+    const prev = poly[(i - 1 + n) % n];
+    const next = poly[(i + 1) % n];
+    const e1 = unit(p.x - prev.x, p.y - prev.y);
+    const e2 = unit(next.x - p.x, next.y - p.y);
+    // 内向法线
+    const n1x = -e1.y * sign;
+    const n1y = e1.x * sign;
+    const n2x = -e2.y * sign;
+    const n2y = e2.x * sign;
+    let bx = n1x + n2x;
+    let by = n1y + n2y;
+    const bl = Math.hypot(bx, by) || 1;
+    bx /= bl;
+    by /= bl;
+    // 斜接补偿：转角越尖，往里走得越多
+    const cos = Math.max(0.4, bx * n1x + by * n1y);
+    out.push({ x: p.x + (bx * dist) / cos, y: p.y + (by * dist) / cos });
+  }
+  return out;
+}
+
+function unit(x, y) {
+  const l = Math.hypot(x, y) || 1e-6;
+  return { x: x / l, y: y / l };
+}
+
+/** 射线法：点是否在多边形内 */function pointInPolygon(poly, x, y) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const xi = poly[i].x;
