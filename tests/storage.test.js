@@ -76,3 +76,51 @@ describe('storage', () => {
     expect(resetState().best).toEqual({});
   });
 });
+
+describe('storage: malformed best entries', () => {
+  function storageWith(raw) {
+    const st = memStorage();
+    st.data['rugwash:v1'] = raw;
+    return st;
+  }
+
+  it('drops a best entry that is not an object', () => {
+    const s = loadState(storageWith(JSON.stringify({ best: { entrance: 812 } })));
+    expect(s.best.entrance).toBeUndefined();
+    expect(s.best).toEqual({});
+  });
+
+  it('drops a best entry whose finalScore is not finite', () => {
+    const s = loadState(storageWith(JSON.stringify({ best: { entrance: { finalScore: 'abc' } } })));
+    expect(s.best.entrance).toBeUndefined();
+  });
+
+  it('keeps a valid best entry and normalizes its numbers', () => {
+    const s = loadState(
+      storageWith(JSON.stringify({ best: { entrance: { finalScore: 812, stars: '2', taskScore: 900, satisfaction: 80 } } }))
+    );
+    expect(s.best.entrance.finalScore).toBe(812);
+    expect(s.best.entrance.stars).toBe(2);
+    expect(s.best.entrance.taskScore).toBe(900);
+    expect(s.best.entrance.satisfaction).toBe(80);
+  });
+
+  it('lets a level post a new best after a malformed entry was dropped', () => {
+    const s = loadState(storageWith(JSON.stringify({ best: { entrance: 812 } })));
+    const rec = recordResult(s, 'entrance', { finalScore: 900, stars: 3, taskScore: 900, satisfaction: 88 });
+    expect(rec.newBest).toBe(true);
+    expect(bestFor(rec.state, 'entrance').finalScore).toBe(900);
+  });
+
+  it('a malformed entry never renders as undefined on the task card', () => {
+    const s = loadState(storageWith(JSON.stringify({ best: { entrance: 812 } })));
+    for (const levelId of Object.keys(s.best)) {
+      expect(Number.isFinite(s.best[levelId].finalScore)).toBe(true);
+    }
+  });
+
+  it('recovers a non-numeric totalPoints', () => {
+    const s = loadState(storageWith(JSON.stringify({ totalPoints: 'oops' })));
+    expect(s.totalPoints).toBe(0);
+  });
+});

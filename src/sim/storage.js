@@ -1,8 +1,41 @@
-/** localStorage 存档（版本化、容错） */
+/**
+ * localStorage 存档。
+ *
+ * 版本化方式：存键名带版本（`rugwash:v1`），换存档格式即换键名，旧档自然失效。
+ * 字段本身做容错：任何字段损坏都退回默认值，不让脏存档把界面搞坏。
+ */
 const KEY = 'rugwash:v1';
 
 function defaults() {
   return { version: 1, best: {}, totalPoints: 0, muted: false };
+}
+
+/**
+ * 逐条校验 best 记录。
+ *
+ * 背景：旧版或被手改过的存档里，best 的值可能不是对象（例如 `{"entrance": 812}`）。
+ * 这种情况下 `prev.finalScore` 是 undefined，会导致：
+ *   1) `newBest` 永远为 false —— 该关再也无法刷新纪录；
+ *   2) 任务卡渲染成「最佳 undefined 分」。
+ * 所以这里把不合法或缺字段的记录直接丢掉。
+ */
+function sanitizeBest(best) {
+  const out = {};
+  if (!best || typeof best !== 'object') return out;
+  for (const [levelId, rec] of Object.entries(best)) {
+    if (!rec || typeof rec !== 'object') continue;
+    const finalScore = Number(rec.finalScore);
+    if (!Number.isFinite(finalScore)) continue;
+    const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    out[levelId] = {
+      finalScore,
+      stars: num(rec.stars),
+      taskScore: num(rec.taskScore),
+      satisfaction: num(rec.satisfaction),
+      date: typeof rec.date === 'string' ? rec.date : '',
+    };
+  }
+  return out;
 }
 
 function safeStorage() {
@@ -24,8 +57,8 @@ export function loadState(storage = safeStorage()) {
     return {
       ...defaults(),
       ...d,
-      best: d.best && typeof d.best === 'object' ? d.best : {},
-      totalPoints: Number.isFinite(d.totalPoints) ? d.totalPoints : 0,
+      best: sanitizeBest(d.best),
+      totalPoints: Number.isFinite(Number(d.totalPoints)) ? Number(d.totalPoints) : 0,
       muted: !!d.muted,
     };
   } catch {
@@ -49,7 +82,7 @@ export function saveState(state, storage = safeStorage()) {
 export function recordResult(state, levelId, score) {
   const next = {
     ...state,
-    best: { ...state.best },
+    best: sanitizeBest(state.best),
     totalPoints: (state.totalPoints || 0) + (score.taskScore || 0),
   };
   const prev = next.best[levelId] || null;
