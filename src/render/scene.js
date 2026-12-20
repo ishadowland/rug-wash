@@ -6,8 +6,16 @@ import * as THREE from 'three';
 import { GRID } from '../sim/levels.js';
 import { createCarpet } from './carpet.js';
 import { Particles } from './particles.js';
+import { DETERGENTS } from '../sim/detergents.js';
 
 const N = GRID;
+
+function hexToRgb01(hex) {
+  const h = String(hex).replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
+  if (!Number.isFinite(n)) return [0.78, 0.9, 1];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
 
 function makeWoodCanvas() {
   const c = document.createElement('canvas');
@@ -98,6 +106,7 @@ function buildToolModels() {
     const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.06, 0.028), std(0xe9e3d5));
     trigger.position.set(0, 0.315, 0.105);
     g.add(body, label, collar, neck, nozzle, trigger);
+    g.userData.label = label;
     models.spray = g;
   }
 
@@ -329,6 +338,7 @@ export function createGameScene(container, level) {
     bob: 0,
     spawnAcc: { dust: 0, mist: 0, bubble: 0, drop: 0, air: 0 },
     reduced: false,
+    mistColor: [0.78, 0.9, 1],
   };
   const { w, h } = level.size;
 
@@ -432,7 +442,7 @@ export function createGameScene(container, level) {
           life: 0.42 + Math.random() * 0.25,
           size: 0.02 + Math.random() * 0.02,
           grow: 0.07,
-          color: [0.78, 0.9, 1],
+          color: state.mistColor,
           alpha: 0.5,
           gravity: -0.25,
           drag: 2.6,
@@ -536,6 +546,11 @@ export function createGameScene(container, level) {
       model.rotation.z += (targetTiltZ - model.rotation.z) * Math.min(1, dt * 10);
     }
 
+    // 清洁剂颜色：喷雾粒子 + 瓶身标签随清洁剂变化
+    const det = DETERGENTS[world.detergent] || DETERGENTS.general;
+    state.mistColor = hexToRgb01(det.color);
+    const sprayLabel = tools.models.spray.userData.label;
+    if (sprayLabel) sprayLabel.material.color.set(det.color);
     if (state.down) emit(dt, state.toolX, 0.02, state.toolZ, st.speed || 0);
     particles.update(dt);
 

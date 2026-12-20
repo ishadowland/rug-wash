@@ -15,6 +15,8 @@
 import { GRID } from './levels.js';
 import { buildDirt } from './dirt.js';
 import { toolRadius } from './tools.js';
+import { DETERGENTS } from './detergents.js';
+import { getMaterial } from './materials.js';
 
 const N = GRID;
 const CELLS = N * N;
@@ -49,6 +51,10 @@ export const P = {
   step4FoamAvg: 0.03,
   step4ExtractFrac: 0.25,
   step5WetAvg: 0.12,
+  // HP / 清洁剂磨损（issue #1）
+  wearSpray: 0.00026, // HP 磨损/格·秒（再乘清洁剂 wear × 材质敏感度）
+  wearBrush: 0.00026,
+  wearOver: 0.0036, // 已干净还继续猛刷（over-scrub）的额外 HP 磨损
 };
 
 export const STEP_DEFS = [
@@ -76,6 +82,10 @@ export class World {
     this.loosen = new Float32Array(CELLS);
     this.damage = new Float32Array(CELLS);
     this.fluff = new Float32Array(CELLS).fill(0.78);
+    this.wear = new Float32Array(CELLS);
+    this.detergent = 'general';
+    this.material = getMaterial(this.level.material);
+    this.hp0 = Number.isFinite(this.level.hp) ? this.level.hp : this.material.hp;
 
     const { dust, stain } = buildDirt(this.level);
     this.dust.set(dust);
@@ -110,6 +120,7 @@ export class World {
     let foam = 0;
     let damage = 0;
     let fluff = 0;
+    let wear = 0;
     for (let i = 0; i < CELLS; i++) {
       dust += this.dust[i];
       stain += this.stain[i];
@@ -118,8 +129,13 @@ export class World {
       foam += this.foam[i];
       damage += this.damage[i];
       fluff += this.fluff[i];
+      wear += this.wear[i];
     }
+    const hp = Math.max(0, this.hp0 - wear);
     return {
+      wearSum: wear,
+      hp,
+      hpRatio: this.hp0 > 0 ? clamp(hp / this.hp0, 0, 1) : 1,
       dust,
       stain,
       susp,
@@ -130,6 +146,18 @@ export class World {
       damageAvg: damage / CELLS,
       fluffAvg: fluff / CELLS,
     };
+  }
+
+  /** 切换清洁剂（general / orange / oxygen） */
+  setDetergent(id) {
+    if (DETERGENTS[id]) this.detergent = id;
+  }
+
+  /** 当前清洁剂在当前材质上的 HP 敏感度 */
+  _sens() {
+    const m = this.material;
+    const v = m && m.sensitivity ? m.sensitivity[this.detergent] : 1;
+    return Number.isFinite(v) ? v : 1;
   }
 
   refreshStats() {
@@ -248,12 +276,14 @@ export class World {
       }
       case 'spray': {
         const before = this.wet[i];
+        const det = DETERGENTS[this.detergent] || DETERGENTS.general;
         const add = Math.min(1 - before, P.sprayWet * w * dt);
         if (add > 0) {
           this.wet[i] = before + add;
           this.waterAdded += add;
         }
-        this.sol[i] = Math.min(1, this.sol[i] + P.spraySol * w * dt);
+        this.sol[i] = Math.min(1, this.sol[i] + P.spraySol * det.power * w * dt);
+        this.wear[i] += P.wearSpray * det.wear * this._sens() * w * dt;
         if (before < 0.06 && this.dust[i] > 0.06 && add > 0) this.warn('dust-wet');
         break;
       }
@@ -266,7 +296,9 @@ export class World {
           }
           break;
         }
-        const e = Math.min(1, wet * 1.6) * (0.3 + 0.7 * this.loosen[i]);
+        const det = DETERGENTS[this.detergent] || DETERGENTS.general;
+        const sens = this._sens();
+        const e = Math.min(1, wet * 1.6) * (0.3 + 0.7 * this.loosen[i]) * (0.6 + 0.4 * det.power);
         if (this.stain[i] > 0) {
           const lift = Math.min(this.stain[i], this.stain[i] * P.brushLift * e * agi * w * dt);
           this.stain[i] -= lift;
@@ -278,9 +310,11 @@ export class World {
           this.susp[i] += lift;
         }
         this.foam[i] = Math.min(1, this.foam[i] + wet * P.brushFoam * agi * w * dt);
+        this.wear[i] += P.wearBrush * det.wear * sens * w * agi * dt;
         const dirt = this.dust[i] + this.stain[i] + this.susp[i];
         if (dirt < 0.02) {
           this.damage[i] = Math.min(1, this.damage[i] + P.brushDamageOver * w * agi * dt);
+          this.wear[i] += P.wearOver * det.wear * sens * w * agi * dt;
           this.warn('over-scrub');
         }
         this.fluff[i] = Math.max(0, this.fluff[i] - P.brushFluff * w * dt);
@@ -321,11 +355,12 @@ export class World {
   /** 每帧推进（蒸发、软化、泡沫消退、悬浮物回落、步骤判定） */
   update(dt) {
     this.time += dt;
+    const detSoft = (DETERGENTS[this.detergent] || DETERGENTS.general).soften;
     for (let i = 0; i < CELLS; i++) {
       if (this.stain[i] > 0.002) {
         const w = this.wet[i];
         if (w > 0.03 && this.sol[i] > 0.02) {
-          const rate = P.loosenRate * (0.35 + 0.65 * this.sol[i]);
+          const rate = P.loosenRate * detSoft * (0.35 + 0.65 * this.sol[i]);
           this.loosen[i] = Math.min(1, this.loosen[i] + rate * dt * (0.35 + 0.65 * (1 - this.loosen[i])));
         } else if (w <= 0.01) {
           this.loosen[i] = Math.max(0, this.loosen[i] - 0.08 * dt);

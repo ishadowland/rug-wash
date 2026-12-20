@@ -4,7 +4,7 @@
 
 **在线玩：** https://sanfine.art/weegames/
 
-![状态](https://img.shields.io/badge/status-live-brightgreen) ![tests](https://img.shields.io/badge/tests-49%20passed-brightgreen)
+![状态](https://img.shields.io/badge/status-live-brightgreen) ![tests](https://img.shields.io/badge/tests-62%20passed-brightgreen)
 
 ## 状态
 
@@ -13,7 +13,7 @@
 | 产品需求 / 关卡 / 交互设计 | ✅ [`docs/PRD.md`](docs/PRD.md) |
 | 视觉与音频方向 | ✅ [`docs/ART.md`](docs/ART.md) |
 | 核心实现（模拟 / Three.js / 音效 / UI） | ✅ |
-| 自动化测试 | ✅ 单元测试 49/49；真实浏览器端到端冒烟通过 |
+| 自动化测试 | ✅ 单元测试 62/62；真实浏览器端到端冒烟通过 |
 | 上线 sanfine.art/weegames/ | ✅ 2026-12-20 上线，HTTP 200，三方 sha256 一致 |
 
 **进度与需求变更**：需求变更请在本仓库 **Issues** 提出（有模板）；仓库 issue 被每 30 分钟定时巡检，进度也会在交付会话中同步。
@@ -32,6 +32,8 @@
 
 - 按住鼠标左键 / 手指在地毯上拖动使用当前工具
 - 数字键 `1`–`5` 或点底部工具栏切换工具：吸尘器 / 清洁喷雾 / 刷子 / 抽洗机 / 吹梳机
+- 清洁喷雾下可选三种清洁剂：**通用清洁剂 / 大力橙 / 爆炸盐**（点选自动切到喷雾，`Q`/`E` 轮换）；清洁力越强越快，但会磨损地毯的物理抗性 **HP**
+- 每块地毯有材质与 HP（剑麻 90 / 羊毛 110 / 混纺 100 / 化纤长毛绒 120 / 老羊毛 80 / 加厚羊毛 140），低于 70% 开始扣满意度
 - `空格` / `Esc` 暂停；`完成验收` 可随时提前结束（清洁率 < 50% 会二次确认）
 - 声音开关在右上角（默认开启，程序化 WebAudio，无音频文件）
 
@@ -40,7 +42,7 @@
 ```bash
 npm install
 npm run dev        # Vite 开发服务器
-npm test           # 单元测试（vitest，49 条）
+npm test           # 单元测试（vitest，62 条）
 npm run build      # 构建到 dist/
 node scripts/balance.mjs 70   # 难度平衡模拟（蛇形自动玩家）
 ```

@@ -56,6 +56,11 @@
             <div class="meter-bar"><i id="bar-wet" class="wet"></i></div>
             <span class="meter-val" id="val-wet">0%</span>
           </div>
+          <div class="meter" title="地毯物理抗性 HP：低于 70% 开始扣满意度，过低会被强力清洁剂/过度刷洗磨掉">
+            <span class="meter-label">HP</span>
+            <div class="meter-bar"><i id="bar-hp" class="hp"></i></div>
+            <span class="meter-val" id="val-hp">100%</span>
+          </div>
         </div>
         <div class="hud-actions">
           <button class="icon-btn" id="btn-pause" title="暂停 (空格)" aria-label="暂停">⏸</button>
@@ -82,6 +87,7 @@
 
       <footer class="toolbar">
         <div class="tools" id="tools" role="toolbar" aria-label="工具"></div>
+        <div class="det-pick" id="det-pick" role="group" aria-label="清洁剂选择"></div>
         <button class="btn primary finish-btn" id="btn-finish">完成验收</button>
       </footer>
     </section>

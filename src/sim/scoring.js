@@ -21,13 +21,32 @@ export const TITLES = [
   { min: -1, title: '再练练手' },
 ];
 
-export function computeSatisfaction({ remainingRatio, damageAvg, wetAvg }) {
+/** HP 剩余率阈值：低于 70% 开始扣满意度分，扣到 0 时封顶 40 分（issue #1） */
+export const HP_PENALTY_START = 0.7;
+export const HP_PENALTY_MAX = 40;
+
+export function hpPenalty(hpRatio) {
+  const ratio = hpRatio == null ? 1 : clamp01(hpRatio);
+  return Math.round(HP_PENALTY_MAX * clamp01((HP_PENALTY_START - ratio) / HP_PENALTY_START));
+}
+
+export function computeSatisfaction({ remainingRatio, damageAvg, wetAvg, hpRatio = 1 }) {
   const R = clamp01(remainingRatio);
   const I = Math.min(1, Math.max(0, damageAvg || 0) / FIBER_DAMAGE_SCALE);
   const M = clamp01(wetAvg);
   const K = 0.65 * I + 0.35 * M;
-  const S = Math.round(100 * (1 - R) * (1 - K));
-  return { R, I, M, K, satisfaction: Math.max(0, Math.min(100, S)) };
+  const base = Math.round(100 * (1 - R) * (1 - K));
+  const penalty = hpPenalty(hpRatio);
+  const S = Math.max(0, Math.min(100, base - penalty));
+  return {
+    R,
+    I,
+    M,
+    K,
+    hpRatio: hpRatio == null ? 1 : clamp01(hpRatio),
+    hpPenalty: penalty,
+    satisfaction: S,
+  };
 }
 
 export function titleFor(finalScore) {
@@ -42,11 +61,11 @@ export function starsFor(finalScore) {
   return 0;
 }
 
-export function computeScore({ D0, D, damageAvg, wetAvg, grams = 0 }) {
+export function computeScore({ D0, D, damageAvg, wetAvg, grams = 0, hpRatio = 1 }) {
   const remainingRatio = D0 > 0 ? clamp01(D / D0) : 0;
   const cleared = D0 > 0 ? clamp01(1 - D / D0) : 0;
   const taskScore = Math.round(1000 * cleared);
-  const sat = computeSatisfaction({ remainingRatio, damageAvg, wetAvg });
+  const sat = computeSatisfaction({ remainingRatio, damageAvg, wetAvg, hpRatio });
   const finalScore = Math.round(0.6 * taskScore + 0.4 * (sat.satisfaction * 10));
   const stars = starsFor(finalScore);
   const title = titleFor(finalScore);
@@ -57,6 +76,8 @@ export function computeScore({ D0, D, damageAvg, wetAvg, grams = 0 }) {
     cleared,
     taskScore,
     satisfaction: sat.satisfaction,
+    hpPenalty: sat.hpPenalty,
+    hpRatio: sat.hpRatio,
     breakdown: sat,
     finalScore,
     stars,

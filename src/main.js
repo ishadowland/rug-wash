@@ -5,6 +5,8 @@ import './style.css';
 import { LEVELS, GRID, getLevel, nextLevelId } from './sim/levels.js';
 import { World, STEP_DEFS } from './sim/world.js';
 import { TOOL_ORDER, TOOLS } from './sim/tools.js';
+import { DETERGENTS, DETERGENT_ORDER } from './sim/detergents.js';
+import { getMaterial } from './sim/materials.js';
 import { computeScore, commentFor } from './sim/scoring.js';
 import { loadState, saveState, recordResult, bestFor } from './sim/storage.js';
 import { renderCarpetPreview } from './render/textures.js';
@@ -39,6 +41,7 @@ const state = {
   world: null,
   scene: null,
   toolId: 'vacuum',
+  detergent: 'general',
   paused: false,
   finished: false,
   timeLeft: 0,
@@ -115,6 +118,7 @@ function renderTaskList() {
       <div class="task-thumb">
         <canvas width="640" height="400" aria-label="${l.name} 地毯纹样"></canvas>
         <span class="task-dirt">${'★'.repeat(l.stars)} ${l.dirtLabel}</span>
+        <span class="task-mat"></span>
       </div>
       <div class="task-body">
         <h3></h3>
@@ -127,6 +131,7 @@ function renderTaskList() {
       </div>`;
     card.querySelector('h3').textContent = l.name;
     card.querySelector('.task-tagline').textContent = l.tagline;
+    card.querySelector('.task-mat').textContent = `${getMaterial(l.material).name} · HP ${l.hp}`;
     renderCarpetPreview(card.querySelector('canvas'), l, null);
     card.querySelector('.task-go').addEventListener('click', () => {
       state.audio.ensure();
@@ -177,6 +182,37 @@ function selectTool(id) {
   state.toolId = id;
   for (const b of $$('#tools .tool-btn')) b.classList.toggle('selected', b.dataset.tool === id);
   if (state.scene) state.scene.setTool(id);
+}
+
+function buildDetergents() {
+  const wrap = $('#det-pick');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  for (const id of DETERGENT_ORDER) {
+    const d = DETERGENTS[id];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'det-btn';
+    b.dataset.det = id;
+    b.title = `${d.name}：${d.desc}（清洁力 ${d.power} · 磨损 ×${d.wear}）· 快捷键 Q / E 轮换`;
+    b.innerHTML = `<i class="dot" style="background:${d.color}"></i><span>${d.short}</span>`;
+    b.addEventListener('click', () => {
+      state.audio.ensure();
+      selectDetergent(id, true);
+    });
+    wrap.appendChild(b);
+  }
+}
+
+function selectDetergent(id, autoSpray = false) {
+  if (!DETERGENTS[id]) return;
+  state.detergent = id;
+  if (state.world) state.world.setDetergent(id);
+  for (const b of $$('#det-pick .det-btn')) b.classList.toggle('selected', b.dataset.det === id);
+  if (autoSpray && state.screen === 'play' && !state.finished) {
+    selectTool('spray');
+    state.audio.click();
+  }
 }
 
 function updateStepsUI(world) {
@@ -248,6 +284,7 @@ function startLevel(levelId) {
   disposeScene();
   state.level = level;
   state.world = new World(level);
+  state.world.setDetergent(state.detergent);
   state.finished = false;
   state.paused = false;
   state.timeLeft = level.timeLimit;
@@ -262,11 +299,12 @@ function startLevel(levelId) {
   state.resultLevelId = null;
 
   $('#hud-level-name').textContent = level.name;
-  $('#hud-level-sub').textContent = `${'★'.repeat(level.stars)} ${level.dirtLabel} · ${level.size.w.toFixed(1)}×${level.size.h.toFixed(1)} m`;
+  $('#hud-level-sub').textContent = `${'★'.repeat(level.stars)} ${level.dirtLabel} · ${level.size.w.toFixed(1)}×${level.size.h.toFixed(1)} m · ${getMaterial(level.material).name} HP ${level.hp}`;
   $('#hud-timer').classList.remove('warn');
   $('#pause-overlay').classList.add('hidden');
   renderSteps();
   selectTool('vacuum');
+  selectDetergent(state.detergent, false);
 
   showScreen('play');
   state.audio.ensure();
@@ -436,6 +474,7 @@ function finishLevel(reason) {
     damageAvg: s.damageAvg,
     wetAvg: s.wetAvg,
     grams: level.grams,
+    hpRatio: s.hpRatio,
   });
 
   const rec = recordResult(state.progress, level.id, score);
@@ -469,7 +508,7 @@ function finishLevel(reason) {
   $('#r-task').textContent = String(score.taskScore);
   $('#r-task-note').textContent = `清除污渍 ${score.clearedGrams.toFixed(1)} / ${score.totalGrams} g · 清洁率 ${(score.cleared * 100).toFixed(0)}%`;
   $('#r-sat').textContent = String(score.satisfaction);
-  $('#r-sat-note').textContent = `满分100 · 剩余 ${(score.remainingRatio * 100).toFixed(1)}% · 损伤 ${(s.damageAvg * 100).toFixed(1)}% · 潮湿 ${(s.wetAvg * 100).toFixed(1)}%`;
+  $('#r-sat-note').textContent = `满分100 · 剩余 ${(score.remainingRatio * 100).toFixed(1)}% · 损伤 ${(s.damageAvg * 100).toFixed(1)}% · 潮湿 ${(s.wetAvg * 100).toFixed(1)}% · HP ${Math.round((score.hpRatio ?? 1) * 100)}%${score.hpPenalty ? ` (−${score.hpPenalty})` : ''}`;
   $('#r-formula').textContent = `0.60×${score.taskScore} + 0.40×(${score.satisfaction}×10) = ${score.finalScore}`;
 
   $('#btn-again').textContent = `再洗一块 · ${getLevel(nextLevelId(level.id)).name}`;
@@ -529,6 +568,12 @@ function bindUi() {
         const id = TOOL_ORDER[Number(e.key) - 1];
         if (id) selectTool(id);
         e.preventDefault();
+      } else if (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') {
+        const i = DETERGENT_ORDER.indexOf(state.detergent);
+        const dir = e.key.toLowerCase() === 'e' ? 1 : -1;
+        selectDetergent(DETERGENT_ORDER[(i + dir + DETERGENT_ORDER.length) % DETERGENT_ORDER.length], false);
+        state.audio.click();
+        e.preventDefault();
       } else if (e.key === ' ') {
         setPaused(!state.paused);
         e.preventDefault();
@@ -558,7 +603,9 @@ function bindUi() {
 function init() {
   state.reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   buildToolbar();
+  buildDetergents();
   bindUi();
+  selectDetergent(state.detergent, false);
   updateSoundButtons();
   renderTaskList();
   state.audio.setMuted(!!state.progress.muted);
