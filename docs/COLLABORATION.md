@@ -155,8 +155,23 @@ CI / 文档 / 规范        ← 任何时候可合，不依赖别人
 | 分支 | Issue | 负责方 | 状态 | 主要改动文件 |
 |---|---|---|---|---|
 | `feat/ci-tests-collab-rules` | — | MCode | 🟡 PR #3 待合并 | `.github/workflows/ci.yml`、`.github/pull_request_template.md`、`AGENTS.md`、`docs/COLLABORATION.md`、`docs/KNOWN_ISSUES.md`、`tests/dirt.test.js`、`tests/playthrough.test.js`、`src/sim/storage.js`、`tests/storage.test.js`、`ops/deploy.sh` |
+| `feat/car-pressure-washer` | `#2` | MCode | 🟡 PR #8 待合并 | `src/sim/{mats,steps}.js`（新）、`src/sim/{dirt,levels,materials,tools,world}.js`、`src/render/{carpet,scene,textures}.js`、`src/audio/audio.js`、`src/main.js`、`scripts/balance.mjs`、`tests/car.test.js`（新）、`tests/levels.test.js`、`docs/PRD.md`、`README.md` |
+| `feat/issue-4-camera-controls` | `#4` | Hermes | 🟡 分支已推送 | `src/render/cameraRig.js`（新）、`src/render/scene.js`、`src/main.js`、`index.html`、`src/style.css`、`tests/cameraRig.test.js`（新）、`docs/{ART,PRD}.md`、`README.md` |
+| `feat/issue-5-audio-realism` | `#5` | Hermes | 🟡 分支已推送 | `src/audio/audio.js`、`tests/audio.test.js`（新）、`docs/{ART,PRD}.md`、`README.md` |
 | — | `#1` | Hermes | ✅ 已合入 `main`（`e880b25`） | `src/sim/{detergents,materials}.js`（新）、`src/sim/{levels,world,scoring}.js`、`src/main.js`、`src/render/scene.js`、`index.html`、`src/style.css`、`tests/detergents.test.js`（新）、`scripts/balance.mjs`、`docs/PRD.md`、`README.md` |
-| — | `#2` | 待认领 | ⏸ 阻塞（等设计问题确认） | 预估涉及 `src/sim/world.js` `src/sim/levels.js` `src/sim/materials.js` `src/render/{carpet,scene,textures}.js` `src/audio/audio.js` `index.html` `src/style.css` `src/main.js` |
+
+### 已知的跨分支冲突点（2026-12-20 实测）
+
+`git merge-tree --write-tree --name-only <A> <B>` 的实测结果：
+
+| 组合 | 冲突文件 | 解法 |
+|---|---|---|
+| PR #8 ↔ `feat/issue-4-camera-controls` | `src/main.js` | 双方都在 `startLevel()` 加了一行，**两句都保留** |
+| PR #8 ↔ `feat/issue-5-audio-realism` | `src/audio/audio.js` | #5 重写了音效配方表（`CFG` → `VOICES`），**按新格式补一条 washer 配方** |
+| PR #3 ↔ 其它任何分支 | 无 | — |
+
+> `README.md` 与 `docs/PRD.md` 是最容易撞车的文件。改之前先看一眼上面的表：
+> 正在被别人改的文件，尽量换段落写；实在躲不开就在 PR 里写清楚解法。
 
 ### #1 已合入后，仍然**很少被并行改动**的文件
 
