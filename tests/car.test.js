@@ -6,6 +6,7 @@ import { getMaterial, materialSensitivity } from '../src/sim/materials.js';
 import { cellInMats, matRegions } from '../src/sim/mats.js';
 import { DEFAULT_STEPS, CAR_STEPS, stepsForLevel } from '../src/sim/steps.js';
 import { toolRadius } from '../src/sim/tools.js';
+import { VOICES } from '../src/audio/audio.js';
 
 const N = GRID;
 const car = getLevel('car');
@@ -288,5 +289,23 @@ describe('car level: full playthrough', () => {
     expect(phases.map((p) => p.done)).toEqual([true, true, true, true, true]);
     const total = phases.reduce((acc, p) => acc + p.t, 0);
     expect(total).toBeLessThan(car.timeLimit);
+  });
+});
+
+describe('高压洗车机的音色（issue #2，衔接 issue #5 的 VOICES 多层拟真格式）', () => {
+  it('washer 有一组独立的多层音色：水柱高频 + 泵机低频 + 喷嘴脉动', () => {
+    const v = VOICES.washer;
+    expect(v).toBeTruthy();
+    expect(v.label).toBe('高压洗车机');
+    // 与其它工具同一标准：多层叠加，不是单一白噪
+    expect(v.noise.length).toBeGreaterThanOrEqual(2);
+    expect(v.osc.length).toBeGreaterThanOrEqual(1);
+    expect(v.noise.length + v.osc.length).toBeGreaterThanOrEqual(3);
+    // 水柱是明亮的高频层
+    const water = v.noise.find((l) => l.filter && l.filter.freq >= 2000);
+    expect(water).toBeTruthy();
+    // 泵机是低频
+    expect(v.osc[0].freq).toBeLessThan(100);
+    // 引擎侧「音轨层数 = 配方层数」的一致性由 tests/audio.test.js 的通用循环覆盖
   });
 });
