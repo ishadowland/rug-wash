@@ -66,29 +66,29 @@ function runPhase(world, tool, until, maxT = 900) {
   return { t, done: until(world) };
 }
 
+/** 按关卡的步骤表依次用对应工具走完每个阶段（汽车脚垫第 1 步是洗车机） */
+function playThrough(world) {
+  return world.steps.slice(0, 5).map((st, i) => ({
+    tool: st.tool,
+    ...runPhase(world, st.tool, (x) => x.stepDone[i]),
+  }));
+}
+
 describe('full playthrough', () => {
   for (const level of LEVELS) {
     it(`${level.id} can be cleaned end-to-end within the time limit`, () => {
       const w = new World(level);
-      const t1 = runPhase(w, 'vacuum', (x) => x.stepDone[0]);
-      const t2 = runPhase(w, 'spray', (x) => x.stepDone[1]);
-      const t3 = runPhase(w, 'brush', (x) => x.stepDone[2]);
-      const t4 = runPhase(w, 'extract', (x) => x.stepDone[3]);
-      const t5 = runPhase(w, 'dryer', (x) => x.stepDone[4]);
+      const phases = playThrough(w);
 
-      expect([t1.done, t2.done, t3.done, t4.done, t5.done]).toEqual([true, true, true, true, true]);
+      expect(phases.map((p) => p.done)).toEqual([true, true, true, true, true]);
 
-      const total = t1.t + t2.t + t3.t + t4.t + t5.t;
+      const total = phases.reduce((acc, p) => acc + p.t, 0);
       expect(total).toBeLessThan(level.timeLimit);
     });
 
     it(`${level.id} produces a finite, in-range score`, () => {
       const w = new World(level);
-      runPhase(w, 'vacuum', (x) => x.stepDone[0]);
-      runPhase(w, 'spray', (x) => x.stepDone[1]);
-      runPhase(w, 'brush', (x) => x.stepDone[2]);
-      runPhase(w, 'extract', (x) => x.stepDone[3]);
-      runPhase(w, 'dryer', (x) => x.stepDone[4]);
+      playThrough(w);
       w.refreshStats();
       const s = w.getStats();
 
