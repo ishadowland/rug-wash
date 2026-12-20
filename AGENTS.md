@@ -46,7 +46,7 @@
 - 一次提交只做一件事；改动面尽量小，避免与并行 Agent 的改动落在同一文件
 - **推送前必须同步**：`git fetch origin && git rebase origin/main`——本仓库 `main` 会被其他 Agent 直接推进，不 rebase 就会给别人留冲突
 - 改动较大或动了 `src/sim/` 的文件走 PR（`gh pr create --base main`）；纯文档、纯新增文件可直接推 `main`
-- Agent 不自行合并 PR，交给仓库负责人
+- **PR 只要不冲突就默认自动合并**（仓库负责人 2026-12-20 定的规则）：CI/测试通过、`mergeable` 且无冲突 → 直接 `gh pr merge <n> --merge`（或 squash），合并后跑测试并 `bash ops/deploy.sh` 部署上线；有冲突或测试失败不要强合，先 rebase 解决或交回负责人。详见 [`docs/COLLABORATION.md`](docs/COLLABORATION.md)
 - 需求变更走 GitHub Issue（有模板），实现与 `docs/PRD.md` 偏差以 Issue 结论为准并回写 PRD
 - 完整的并行开发与合并规则见 [`docs/COLLABORATION.md`](docs/COLLABORATION.md)
 

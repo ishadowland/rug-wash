@@ -9,7 +9,7 @@
 ## 1. 基本原则
 
 1. **一个 Issue = 一个分支 = 一个 PR（或一组连续 commit）。** 不把两件事塞进同一次推送。
-2. **仓库现状：`main` 是直接推送的**（截至目前 4 次提交都直接落在 `main`，仓库里还没有过 PR）。
+2. **仓库现状：`main` 是直接推送的**（早期提交直接落在 `main`；后续功能/修复走 PR，PR 无冲突默认自动合并——见 §6）。
    既然 `main` 会被别的 Agent 随时推进，**每一次推送前都必须重新同步**：
    ```bash
    git fetch origin && git rebase origin/main
@@ -129,7 +129,14 @@ PR 描述必须包含：
 - [ ] `npm test` 与 `npm run build` 均通过
 - [ ] 若改动了 `src/sim/`，说明 `docs/PRD.md` 是否已同步
 
-**Agent 不自行合并。** PR 保持 open，由仓库负责人或 PR 作者确认后合并。合并方式优先 **Squash merge**（保持 `main` 线性、commit message 干净）。
+**PR 只要不冲突就默认自动合并（2026-12-20 起）。** 满足以下条件即可由 Agent 自行合并，无需等待人工确认：
+
+1. `gh pr view <n> --json mergeable,mergeStateStatus` 显示 `mergeable: MERGEABLE`（无冲突）；
+2. `npm test` 与 `npm run build` 通过（可看 CI 状态）；
+3. 变更范围与 PR 描述一致（关联 Issue、文件清单、数值/PRD 同步）。
+
+合并命令：`gh pr merge <n> --merge`（或 `--squash`；仓库现状是 merge commit）。合并后：`git checkout main && git pull --ff-only` → `npm test` → `npm run build` → `bash ops/deploy.sh` 上线，并在关联 Issue 里记录 commit 与上线结果。
+**有冲突 / 测试失败 / 范围不清 → 不要强合**：先在分支上 `git rebase origin/main` 解决（保留双方语义），解决不了就留言给负责人并保持 PR open。
 
 > 直接推 `main` 时，commit message 同样要带 `Closes #N`，方便回溯。
 
