@@ -162,7 +162,7 @@ describe('audio 拟真音效（issue #5）', () => {
   it('ensure() 建好 5 件工具的独立音轨 + 环境底噪，且重复调用复用同一上下文', () => {
     const { engine, ctx } = setup();
     expect(engine.ready).toBe(true);
-    expect(Object.keys(engine.voices).sort()).toEqual(['brush', 'dryer', 'extract', 'spray', 'vacuum']);
+    expect(Object.keys(engine.voices).sort()).toEqual(['brush', 'dryer', 'extract', 'spray', 'vacuum', 'washer']);
     for (const id of Object.keys(VOICES)) {
       expect(engine.voices[id].noise.length).toBe(VOICES[id].noise.length);
       expect(engine.voices[id].osc.length).toBe(VOICES[id].osc.length);

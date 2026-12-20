@@ -89,6 +89,38 @@ export const LEVELS = [
     grams: 30,
     size: { w: 2.6, h: 1.8 },
   },
+  {
+    id: 'car',
+    name: 'CARpet 脚垫',
+    tagline: 'CAR 的脚垫、pet 的地毯——顺带还存了一整车泥。',
+    style: 'pet',
+    material: 'pet',
+    hp: 170,
+    dirtLabel: '重度',
+    stars: 3,
+    dirtLevel: 4,
+    timeLimit: 480,
+    grams: 24,
+    // 常见三厢轿车的脚垫比例：前排两块 + 后排一整块连体
+    size: { w: 1.4, h: 1.3 },
+    // 三块脚垫在 128×128 网格上的区域（gx0/gy0 起点，gx1/gy1 终点，右开区间）
+    mats: [
+      { id: 'front-left', gx0: 5, gy0: 3, gx1: 48, gy1: 72 },
+      { id: 'front-right', gx0: 80, gy0: 3, gx1: 123, gy1: 72 },
+      { id: 'rear', gx0: 5, gy0: 77, gx1: 123, gy1: 126 },
+    ],
+    // 汽车脚垫关卡多一件「高压洗车机」，按 6 键
+    tools: ['vacuum', 'spray', 'brush', 'extract', 'dryer', 'washer'],
+    // 第一步换成「冲洗泥沙」
+    steps: [
+      { id: 'rinse', label: '冲洗泥沙', tool: 'washer' },
+      { id: 'spray', label: '少量清洁剂', tool: 'spray' },
+      { id: 'brush', label: '刷洗', tool: 'brush' },
+      { id: 'extract', label: '抽洗', tool: 'extract' },
+      { id: 'dry', label: '吹干', tool: 'dryer' },
+      { id: 'done', label: '验收', tool: null },
+    ],
+  },
 ];
 
 export function getLevel(id) {

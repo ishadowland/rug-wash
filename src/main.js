@@ -4,7 +4,7 @@
 import './style.css';
 import { LEVELS, GRID, getLevel, nextLevelId } from './sim/levels.js';
 import { World, STEP_DEFS } from './sim/world.js';
-import { TOOL_ORDER, TOOLS } from './sim/tools.js';
+import { TOOL_ORDER, TOOLS, toolsForLevel } from './sim/tools.js';
 import { DETERGENTS, DETERGENT_ORDER } from './sim/detergents.js';
 import { getMaterial } from './sim/materials.js';
 import { computeScore, commentFor } from './sim/scoring.js';
@@ -22,6 +22,7 @@ const WARN_TEXT = {
   'dry-brush': '别干刷——会伤纤维！先喷清洁剂',
   'over-scrub': '这里已经很干净了，别再刷啦',
   'dust-wet': '灰尘遇水变泥了——后面要多刷多抽洗',
+  'mud-done': '这块泥沙已经冲掉了，接着喷点清洁剂吧',
 };
 
 const HINTS = [
@@ -33,6 +34,16 @@ const HINTS = [
   '干净了！点右下角「完成验收」看看分数',
 ];
 
+/** 汽车脚垫关卡的专属提示（issue #2） */
+const CAR_HINTS = [
+  '泥沙是固体的——吸尘器吸不动，换高压洗车机冲散它',
+  '泥沙冲开了，喷一点通用清洁剂（别用强力款，PET 扛不住）',
+  '换刷子，把油污刷出泡沫',
+  '换抽洗机，把泥水和泡沫抽走',
+  '换吹梳机，把脚垫彻底吹干',
+  '洗完了！点右下角「完成验收」看看分数',
+];
+
 const state = {
   screen: 'list',
   progress: loadState(),
@@ -41,6 +52,7 @@ const state = {
   world: null,
   scene: null,
   toolId: 'vacuum',
+  toolOrder: TOOL_ORDER.slice(),
   detergent: 'general',
   paused: false,
   finished: false,
@@ -145,11 +157,14 @@ function renderTaskList() {
 
 /* ───────────── 游玩页 ───────────── */
 
-function buildToolbar() {
+function buildToolbar(level = null) {
   const wrap = $('#tools');
   wrap.innerHTML = '';
-  for (const id of TOOL_ORDER) {
+  const order = toolsForLevel(level);
+  state.toolOrder = order;
+  for (const id of order) {
     const t = TOOLS[id];
+    if (!t) continue;
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'tool-btn';
@@ -161,10 +176,11 @@ function buildToolbar() {
   }
 }
 
-function renderSteps() {
+function renderSteps(world = null) {
   const el = $('#steps');
   el.innerHTML = '';
-  STEP_DEFS.forEach((st, i) => {
+  const steps = world ? world.steps : STEP_DEFS;
+  steps.forEach((st, i) => {
     const li = document.createElement('li');
     li.className = 'step';
     li.dataset.step = i;
@@ -254,7 +270,8 @@ function updateHud() {
   if (now < state.warnUntil) {
     setHint(state.warnText, true);
   } else {
-    setHint(HINTS[world.currentStep()] || HINTS[0], false);
+    const hints = state.level && state.level.mats ? CAR_HINTS : HINTS;
+    setHint(hints[world.currentStep()] || hints[0], false);
   }
 }
 
@@ -302,9 +319,11 @@ function startLevel(levelId) {
   $('#hud-level-sub').textContent = `${'★'.repeat(level.stars)} ${level.dirtLabel} · ${level.size.w.toFixed(1)}×${level.size.h.toFixed(1)} m · ${getMaterial(level.material).name} HP ${level.hp}`;
   $('#hud-timer').classList.remove('warn');
   $('#pause-overlay').classList.add('hidden');
-  resetViewHelp();
-  renderSteps();
-  selectTool('vacuum');
+resetViewHelp();
+  // 工具栏与步骤条按关卡变化（汽车脚垫多一件高压洗车机、第一步换成冲洗泥沙）
+  buildToolbar(level);
+  renderSteps(state.world);
+  selectTool(state.toolOrder.includes('vacuum') ? 'vacuum' : state.toolOrder[0]);
   selectDetergent(state.detergent, false);
 
   showScreen('play');
@@ -330,6 +349,10 @@ function bindScenePointer(scene) {
   const toWorld = (e) => {
     const p = scene.screenToCarpet(e.clientX, e.clientY);
     if (!p) return null;
+    // 场景已经用脚垫 mesh 的 uv 反算过网格坐标（多块脚垫时每块只对应自己的区域）
+    if (Number.isFinite(p.gx) && Number.isFinite(p.gy)) {
+      return { x: p.x, z: p.z, gx: p.gx, gy: p.gy };
+    }
     const { w, h } = state.level.size;
     return {
       x: p.x,
@@ -727,8 +750,9 @@ function bindUi() {
 
   window.addEventListener('keydown', (e) => {
     if (state.screen === 'play') {
-      if (e.key >= '1' && e.key <= '5') {
-        const id = TOOL_ORDER[Number(e.key) - 1];
+      if (e.key >= '1' && e.key <= '9') {
+        // 工具栏按关卡变化（汽车脚垫多一件高压洗车机 = 键 6）
+        const id = state.toolOrder[Number(e.key) - 1];
         if (id) selectTool(id);
         e.preventDefault();
       } else if (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') {

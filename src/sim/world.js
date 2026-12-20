@@ -11,12 +11,14 @@
  *   loosen 污渍软化度
  *   damage 纤维损伤
  *   fluff  绒毛蓬松度（纯视觉，不进分数）
+ *   mud    固态泥沙（issue #2；只有高压水柱能冲散，冲散后变成 susp）
  */
 import { GRID } from './levels.js';
 import { buildDirt } from './dirt.js';
 import { toolRadius } from './tools.js';
 import { DETERGENTS } from './detergents.js';
 import { getMaterial } from './materials.js';
+import { stepsForLevel } from './steps.js';
 
 const N = GRID;
 const CELLS = N * N;
@@ -55,6 +57,11 @@ export const P = {
   wearSpray: 0.00026, // HP 磨损/格·秒（再乘清洁剂 wear × 材质敏感度）
   wearBrush: 0.00026,
   wearOver: 0.0036, // 已干净还继续猛刷（over-scrub）的额外 HP 磨损
+  // 高压洗车机（issue #2）
+  washWet: 7.2, // 喷水量（喷雾的 3 倍）
+  washMud: 2.0, // 泥沙冲散速率（1/s）
+  washWear: 0.00012, // 水对纤维几乎无损
+  step1MudFrac: 0.08, // 泥沙冲散到初始的 8% 即算「冲洗泥沙」完成
 };
 
 export const STEP_DEFS = [
@@ -83,24 +90,30 @@ export class World {
     this.damage = new Float32Array(CELLS);
     this.fluff = new Float32Array(CELLS).fill(0.78);
     this.wear = new Float32Array(CELLS);
+    this.mud = new Float32Array(CELLS);
     this.detergent = 'general';
     this.material = getMaterial(this.level.material);
     this.hp0 = Number.isFinite(this.level.hp) ? this.level.hp : this.material.hp;
+    this.steps = stepsForLevel(this.level);
 
-    const { dust, stain } = buildDirt(this.level);
+    const { dust, stain, mud } = buildDirt(this.level);
     this.dust.set(dust);
     this.stain.set(stain);
+    this.mud.set(mud);
     this.dust0 = dust.slice();
     this.stain0 = stain.slice();
+    this.mud0 = mud.slice();
 
     this.dust0Total = sum(this.dust);
     this.stain0Total = sum(this.stain);
-    this.D0 = this.dust0Total + this.stain0Total;
+    this.mud0Total = sum(this.mud);
+    this.D0 = this.dust0Total + this.stain0Total + this.mud0Total;
 
     this.vacuumed = 0; // 累计吸走的干灰
     this.waterAdded = 0; // 累计喷出的水（格）
     this.waterExtracted = 0; // 累计抽走的水（格）
     this.extractedDirt = 0;
+    this.mudWashed = 0; // 累计被高压水柱冲散的泥沙
     this.brushAgitation = 1;
     this.time = 0;
     this.stepDone = [false, false, false, false, false];
@@ -121,6 +134,7 @@ export class World {
     let damage = 0;
     let fluff = 0;
     let wear = 0;
+    let mud = 0;
     for (let i = 0; i < CELLS; i++) {
       dust += this.dust[i];
       stain += this.stain[i];
@@ -130,8 +144,11 @@ export class World {
       damage += this.damage[i];
       fluff += this.fluff[i];
       wear += this.wear[i];
+      mud += this.mud[i];
     }
     const hp = Math.max(0, this.hp0 - wear);
+    // 泥沙也算「还在毯子上的脏东西」（issue #2）
+    const D = dust + stain + susp + mud;
     return {
       wearSum: wear,
       hp,
@@ -139,8 +156,9 @@ export class World {
       dust,
       stain,
       susp,
-      D: dust + stain + susp,
-      cleanRatio: this.D0 > 0 ? clamp(1 - (dust + stain + susp) / this.D0, 0, 1) : 0,
+      mud,
+      D,
+      cleanRatio: this.D0 > 0 ? clamp(1 - D / this.D0, 0, 1) : 0,
       wetAvg: wet / CELLS,
       foamAvg: foam / CELLS,
       damageAvg: damage / CELLS,
@@ -171,31 +189,54 @@ export class World {
   _checkSteps() {
     const s = this._s || this.getStats();
     const done = this.stepDone;
-    if (!done[0] && this.dust0Total > 0) {
-      // 吸干净了（吸尘器累计，或干灰已被刷洗/抽走）——避免先喷水/先刷导致永远卡在第 1 步
-      if (this.vacuumed >= P.step1VacuumFrac * this.dust0Total || s.dust <= (1 - P.step1VacuumFrac) * this.dust0Total) {
+    const steps = this.steps;
+
+    // 步骤 1：默认是「干吸除尘」，汽车脚垫关卡覆盖为「冲洗泥沙」
+    if (!done[0]) {
+      if (steps[0] && steps[0].id === 'rinse') {
+        // 泥沙被高压水柱冲散到初始的 8% 即算完成
+        if (this.mud0Total <= 0 || s.mud <= P.step1MudFrac * this.mud0Total) done[0] = true;
+      } else if (this.dust0Total <= 0) {
+        done[0] = true;
+      } else if (
+        // 吸干净了（吸尘器累计，或干灰已被刷洗/抽走）——避免先喷水/先刷导致永远卡在第 1 步
+        this.vacuumed >= P.step1VacuumFrac * this.dust0Total ||
+        s.dust <= (1 - P.step1VacuumFrac) * this.dust0Total
+      ) {
         done[0] = true;
       }
     }
-    if (!done[1] && this.stain0Total > 0) {
-      let tot = 0;
-      let cov = 0;
-      for (let i = 0; i < CELLS; i++) {
-        if (this.stain0[i] > 0.08) {
-          tot++;
-          if (this.sol[i] >= P.step2SolLevel) cov++;
+
+    // 步骤 2：预处理 / 少量清洁剂
+    if (!done[1]) {
+      if (this.stain0Total <= 0) {
+        done[1] = true;
+      } else {
+        let tot = 0;
+        let cov = 0;
+        for (let i = 0; i < CELLS; i++) {
+          if (this.stain0[i] > 0.08) {
+            tot++;
+            if (this.sol[i] >= P.step2SolLevel) cov++;
+          }
         }
+        if (tot > 0 && cov / tot >= P.step2SolCoverage) done[1] = true;
       }
-      if (tot > 0 && cov / tot >= P.step2SolCoverage) done[1] = true;
     }
-    if (!done[2] && this.stain0Total > 0 && s.stain <= P.step3StainRemain * this.stain0Total) {
+
+    // 步骤 3：刷洗去渍
+    if (!done[2] && (this.stain0Total <= 0 || s.stain <= P.step3StainRemain * this.stain0Total)) {
       done[2] = true;
     }
+
+    // 步骤 4：抽洗污水
     if (!done[3]) {
       if (s.susp <= P.step4SuspFrac * this.D0 && s.foamAvg <= P.step4FoamAvg && this.waterExtracted > 0) {
         done[3] = true;
       }
     }
+
+    // 步骤 5：吹干梳理
     if (!done[4] && done[3] && s.wetAvg <= P.step5WetAvg) {
       done[4] = true;
     }
@@ -311,7 +352,8 @@ export class World {
         }
         this.foam[i] = Math.min(1, this.foam[i] + wet * P.brushFoam * agi * w * dt);
         this.wear[i] += P.wearBrush * det.wear * sens * w * agi * dt;
-        const dirt = this.dust[i] + this.stain[i] + this.susp[i];
+        // 泥沙算「脏」：泥沙没冲掉时刷子不算 over-scrub（issue #2）
+        const dirt = this.dust[i] + this.stain[i] + this.susp[i] + this.mud[i];
         if (dirt < 0.02) {
           this.damage[i] = Math.min(1, this.damage[i] + P.brushDamageOver * w * agi * dt);
           this.wear[i] += P.wearOver * det.wear * sens * w * agi * dt;
@@ -345,6 +387,28 @@ export class World {
         const takeWet = Math.min(this.wet[i], P.dryWet * w * dt);
         this.wet[i] -= takeWet;
         this.fluff[i] = Math.min(1, this.fluff[i] + P.dryFluff * w * dt);
+        break;
+      }
+      case 'washer': {
+        // 高压洗车机：喷水量是喷雾的 3 倍，把固态泥沙冲散成悬浮泥水
+        // （泥沙是固体的，吸尘器和刷子都弄不动，只能靠水柱）
+        const before = this.wet[i];
+        const add = Math.min(1 - before, P.washWet * w * dt);
+        if (add > 0) {
+          this.wet[i] = before + add;
+          this.waterAdded += add;
+        }
+        if (this.mud[i] > 0) {
+          const take = this.mud[i] * Math.min(1, P.washMud * w * dt);
+          this.mud[i] -= take;
+          this.susp[i] += take;
+          this.mudWashed += take;
+        } else if (this.stain[i] > 0.05) {
+          // 泥沙冲干净了，水柱只能把污渍打湿
+          this.warn('mud-done');
+        }
+        // 水对纤维几乎无损，且与选中的清洁剂无关（洗车机只喷水）
+        this.wear[i] += P.washWear * w * dt;
         break;
       }
       default:

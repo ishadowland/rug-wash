@@ -102,6 +102,27 @@ export const VOICES = {
     release: 0.09,
     vibrato: { rate: 8.5, depth: 0.008 },
   },
+
+  // 高压洗车机（issue #2）：高压水柱嘶声 + 泵机低频轰鸣 + 扳机起动瞬态
+  washer: {
+    label: '高压洗车机',
+    noise: [
+      // 高压水柱：高频宽嘶
+      { gain: 0.4, hp: 1400, filter: { type: 'highpass', freq: 2400, q: 0.5 } },
+      // 泵体与水管共鸣
+      { gain: 0.2, filter: { type: 'lowpass', freq: 190, q: 0.8 } },
+    ],
+    osc: [
+      // 柱塞泵电机：低频锯齿
+      { type: 'sawtooth', freq: 44, gain: 0.07, filter: { type: 'lowpass', freq: 190, q: 0.9 } },
+    ],
+    pitchIdle: 0.4,
+    pitchLoad: 0.12,
+    attack: 0.04,
+    release: 0.08,
+    vibrato: { rate: 9.2, depth: 0.01 },
+    startClick: { type: 'square', freq: 900, dur: 0.02, gain: 0.05 },
+  },
 };
 
 const MASTER_GAIN = 0.5;

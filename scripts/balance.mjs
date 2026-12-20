@@ -12,9 +12,15 @@ const DET = process.argv[3] || 'general';
 function buildWaypoints(R) {
   const m = R * 0.9;
   const spacing = R * 1.1;
+  const span = N - 2 * m;
+  // 行数取整后**均匀铺开**，保证最后一行正好落在 N - m。
+  // （旧写法用 y += spacing 累加，最后一行会停在 106.7，
+  //   导致网格底部约 10 行扫不到——汽车脚垫的后排正好在那儿）
+  const rows = Math.max(1, Math.round(span / spacing));
   const pts = [];
   let dir = 1;
-  for (let y = m; y <= N - m; y += spacing) {
+  for (let i = 0; i < rows; i++) {
+    const y = rows === 1 ? m : m + (i * span) / (rows - 1);
     pts.push(dir > 0 ? [m, y] : [N - m, y]);
     pts.push(dir > 0 ? [N - m, y] : [m, y]);
     dir *= -1;
@@ -64,20 +70,27 @@ function runPhase(world, tool, speed, until, maxT = 900) {
 
 const verbose = process.argv.includes('--verbose');
 console.log(`sweep speed = ${SPEED} cells/s · detergent = ${DET}\n`);
-console.log('level      | phase1 vac | phase2 spray | phase3 brush | phase4 extract | phase5 dry | total  | limit | clean% | dmg% | wet% | HP%');
+console.log('level      | phase1 | phase2 | phase3 | phase4 | phase5 | total  | limit | clean% | dmg% | wet% | HP%');
 for (const level of LEVELS) {
   const w = new World(level);
   w.setDetergent(DET);
-  const p1 = runPhase(w, 'vacuum', SPEED, (x) => x.stepDone[0]);
-  const p2 = runPhase(w, 'spray', SPEED, (x) => x.stepDone[1]);
-  const p3 = runPhase(w, 'brush', SPEED, (x) => x.stepDone[2]);
-  const p4 = runPhase(w, 'extract', SPEED, (x) => x.stepDone[3]);
-  const p5 = runPhase(w, 'dryer', SPEED, (x) => x.stepDone[4]);
+  // 每个关卡的步骤表决定用哪件工具（汽车脚垫第一步是高压洗车机）
+  const phases = w.steps.slice(0, 5).map((st, i) => ({
+    label: st.tool,
+    ...runPhase(w, st.tool, SPEED, (x) => x.stepDone[i]),
+  }));
   const s = w.getStats();
-  const total = p1.t + p2.t + p3.t + p4.t + p5.t;
+  const total = phases.reduce((acc, p) => acc + p.t, 0);
   const fmt = (v) => v.toFixed(1).padStart(5) + 's';
+  const cells = phases
+    .map((p) => `${fmt(p.t)}${p.done ? ' ' : '!'}`)
+    .join(' | ')
+    .padEnd(phases.length * 11);
   console.log(
-    `${level.id.padEnd(10)} | ${fmt(p1.t)}${p1.done ? ' ' : '!'} | ${fmt(p2.t)}${p2.done ? ' ' : '!'}     | ${fmt(p3.t)}${p3.done ? ' ' : '!'}    | ${fmt(p4.t)}${p4.done ? ' ' : '!'}      | ${fmt(p5.t)}${p5.done ? ' ' : '!'}  | ${total.toFixed(0).padStart(5)}s | ${level.timeLimit}s | ${(s.cleanRatio * 100).toFixed(1).padStart(5)}% | ${(s.damageAvg * 100).toFixed(1)}% | ${(s.wetAvg * 100).toFixed(1)}% | ${(s.hpRatio * 100).toFixed(1)}%`
+    `${level.id.padEnd(10)} | ${cells} | ${total.toFixed(0).padStart(5)}s | ${level.timeLimit}s | ${(s.cleanRatio * 100).toFixed(1).padStart(5)}% | ${(s.damageAvg * 100).toFixed(1)}% | ${(s.wetAvg * 100).toFixed(1)}% | ${(s.hpRatio * 100).toFixed(1)}%`
   );
-  if (verbose) console.log('   steps', w.stepDone, 'D0', w.D0.toFixed(1));
+  if (verbose) {
+    console.log('   tools ', phases.map((p) => p.label).join(' → '));
+    console.log('   steps ', w.stepDone, 'D0', w.D0.toFixed(1), 'mud', s.mud.toFixed(1));
+  }
 }

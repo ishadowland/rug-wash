@@ -205,6 +205,36 @@ function buildToolModels() {
     models.dryer = g;
   }
 
+  // ── 高压洗车机（issue #2）──
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 0.3), std(0xd9762f, { roughness: 0.45, metalness: 0.2 }));
+    body.position.set(0, 0.21, -0.17);
+    body.castShadow = true;
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.24, 16), std(0x2f3d4a, { roughness: 0.5, metalness: 0.25 }));
+    tank.rotation.x = Math.PI / 2;
+    tank.position.set(0, 0.14, -0.4);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.2, 0.075), std(0x1f2933, { roughness: 0.85 }));
+    grip.position.set(0, 0.12, 0.03);
+    grip.rotation.x = -0.28;
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.034, 0.26, 12), std(0x9aa3ad, { metalness: 0.55, roughness: 0.35 }));
+    barrel.rotation.x = Math.PI / 2 - 0.5; // 略微朝下，喷嘴对着毯子
+    barrel.position.set(0, 0.2, 0.11);
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.026, 0.09, 12), std(0xe8b54d, { metalness: 0.4, roughness: 0.4 }));
+    nozzle.rotation.x = Math.PI / 2 - 0.5;
+    nozzle.position.set(0, 0.14, 0.24);
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.12, -0.5),
+      new THREE.Vector3(0.02, 0.2, -0.72),
+      new THREE.Vector3(0.14, 0.44, -0.9),
+      new THREE.Vector3(0.3, 0.78, -0.94),
+    ]);
+    const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 26, 0.026, 8), std(0x2a3d4d, { roughness: 0.55, metalness: 0.2 }));
+    hose.castShadow = true;
+    g.add(body, tank, grip, barrel, nozzle, hose);
+    models.washer = g;
+  }
+
   for (const key of Object.keys(models)) {
     models[key].visible = false;
     root.add(models[key]);
@@ -321,7 +351,7 @@ export function createGameScene(container, level) {
 
   // 地毯
   const carpet = createCarpet(level);
-  scene.add(carpet.mesh);
+  for (const m of carpet.meshes) scene.add(m);
 
   // 道具
   const props = buildProps(level);
@@ -333,6 +363,11 @@ export function createGameScene(container, level) {
 
   // 工具
   const tools = buildToolModels();
+  // 汽车脚垫关卡的地台最小（1.4×1.3 m），工具按比例缩小一点才不会挡住操作区
+  const toolScale = level.mats ? 0.82 : 1;
+  if (toolScale !== 1) {
+    for (const m of Object.values(tools.models)) m.scale.setScalar(toolScale);
+  }
   scene.add(tools.root);
 
   const raycaster = new THREE.Raycaster();
@@ -347,7 +382,7 @@ export function createGameScene(container, level) {
     inited: false,
     down: false,
     bob: 0,
-    spawnAcc: { dust: 0, mist: 0, bubble: 0, drop: 0, air: 0 },
+    spawnAcc: { dust: 0, mist: 0, bubble: 0, drop: 0, air: 0, jet: 0 },
     reduced: false,
     mistColor: [0.78, 0.9, 1],
   };
@@ -453,14 +488,35 @@ export function createGameScene(container, level) {
     };
   }
 
+  /**
+   * 屏幕坐标 → 地毯上的点。
+   * 优先对脚垫 mesh 做射线拾取：命中时用交点的 uv 反推网格坐标
+   * （多块脚垫时 uv 已经被映射到各自的状态纹理子区域，见 carpet.js）。
+   * 没命中就退回数学平面求交，工具仍能跟随指针（与旧行为一致）。
+   */
   function screenToCarpet(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObjects(carpet.meshes, false);
+    for (const inter of hits) {
+      if (!inter.uv) continue;
+      return {
+        x: inter.point.x,
+        z: inter.point.z,
+        gx: inter.uv.x * N,
+        gy: inter.uv.y * N,
+      };
+    }
     if (!raycaster.ray.intersectPlane(planeY, hit)) return null;
-    return { x: hit.x, z: hit.z };
+    return {
+      x: hit.x,
+      z: hit.z,
+      gx: ((hit.x + w / 2) / w) * N,
+      gy: ((h / 2 - hit.z) / h) * N,
+    };
   }
 
   setTool(state.toolId);
@@ -563,6 +619,29 @@ export function createGameScene(container, level) {
           drag: 2.8,
         });
       }
+    } else if (tool === 'washer') {
+      // 高压水柱：从喷嘴斜向下打，落地后溅开（issue #2）
+      spawnAcc.jet += dt * 170 * reduceK;
+      while (spawnAcc.jet >= 1) {
+        spawnAcc.jet--;
+        const a = (Math.random() - 0.5) * 0.55;
+        const r = 0.02 + Math.random() * 0.09;
+        const ground = Math.random() < 0.4;
+        particles.spawn({
+          x: px + Math.sin(a) * r,
+          y: ground ? 0.03 + Math.random() * 0.03 : 0.16 + Math.random() * 0.05,
+          z: pz + 0.2 + Math.cos(a) * r * 0.6,
+          vx: Math.sin(a) * (ground ? 1.4 : 0.9),
+          vy: ground ? 0.5 + Math.random() * 0.5 : -1.9 - Math.random() * 1.2,
+          vz: Math.cos(a) * (ground ? 1.2 : 0.7) + 0.25,
+          life: ground ? 0.22 + Math.random() * 0.14 : 0.14 + Math.random() * 0.07,
+          size: 0.013 + Math.random() * 0.015,
+          color: [0.8, 0.91, 1],
+          alpha: ground ? 0.5 : 0.72,
+          gravity: ground ? -1.6 : -3.4,
+          drag: ground ? 2.4 : 0.5,
+        });
+      }
     } else if (tool === 'dryer') {
       spawnAcc.air += dt * 44 * reduceK;
       while (spawnAcc.air >= 1) {
@@ -626,8 +705,7 @@ export function createGameScene(container, level) {
     // 地毯纹理 + 工具凹陷
     carpet.update(world);
     carpet.setTime(st.time || 0);
-    const localY = -state.toolZ;
-    carpet.setBrush(state.toolX, localY, state.down ? 1 : 0);
+    carpet.setBrush(state.toolX, state.toolZ, state.down ? 1 : 0);
 
     // 水桶水位（抽出来的脏水）
     const fill = Math.min(1, world.waterExtracted / (N * N * 0.28));

@@ -1,9 +1,13 @@
 /**
- * 地毯：PlaneGeometry + ShaderMaterial + 两张 128×128 状态 DataTexture。
- * 每帧调用 update(world) 把 dust/stain/susp/wet/foam/loosen/damage/fluff 刷进纹理。
+ * 地毯：PlaneGeometry + ShaderMaterial + 状态 DataTexture。
+ * 每帧调用 update(world) 把 dust/stain/susp/wet/foam/loosen/damage/fluff/mud 刷进纹理。
+ *
+ * 多块脚垫（issue #2）：一张 128×128 的逻辑网格上可以摆多块脚垫，
+ * 每块脚垫是独立的 mesh，共用同一张状态纹理，用 UV 子区域对应各自的网格范围。
  */
 import * as THREE from 'three';
 import { GRID } from '../sim/levels.js';
+import { matRegions, matWorldRect } from '../sim/mats.js';
 import { drawPattern, makeNoiseCanvas, dirtPalette } from './textures.js';
 
 const VERT = /* glsl */ `
@@ -29,12 +33,14 @@ const FRAG = /* glsl */ `
   uniform sampler2D uMap;
   uniform sampler2D uTexA;
   uniform sampler2D uTexB;
+  uniform sampler2D uTexC;
   uniform sampler2D uNoise;
   uniform float uTime;
   uniform vec3 uDust;
   uniform vec3 uStain0;
   uniform vec3 uStain1;
   uniform vec3 uSusp;
+  uniform vec3 uMud;
   varying vec2 vUv;
   varying vec3 vWorld;
 
@@ -42,8 +48,10 @@ const FRAG = /* glsl */ `
     vec3 base = texture2D(uMap, vUv).rgb;
     vec4 A = texture2D(uTexA, vUv);
     vec4 B = texture2D(uTexB, vUv);
+    vec4 C = texture2D(uTexC, vUv);
     float dust = A.r, stain = A.g, susp = A.b, wet = A.a;
     float foam = B.r, loosen = B.g, damage = B.b, fluff = B.a;
+    float mud = C.r;
 
     float grain = texture2D(uNoise, vUv * 20.0).r;
     float grain2 = texture2D(uNoise, vUv * 52.0 + vec2(0.37, 0.11)).r;
@@ -53,6 +61,11 @@ const FRAG = /* glsl */ `
 
     float dmg = clamp(damage * 1.15, 0.0, 1.0);
     col = mix(col, vec3(0.88, 0.86, 0.82), dmg * (0.42 + 0.38 * grain2));
+
+    // 固态泥沙：厚重、颗粒感强（issue #2）；留一点底下的 PET 纹样透出来
+    float mudGrit = smoothstep(0.22, 0.78, grain2);
+    float mudMask = clamp(mud * 0.88, 0.0, 1.0) * (0.78 + 0.34 * mudGrit);
+    col = mix(col, uMud * (0.86 + 0.26 * mudGrit), mudMask);
 
     col = mix(col, uDust, clamp(dust * 0.70, 0.0, 1.0));
     vec3 stainCol = mix(uStain0, uStain1, clamp(loosen, 0.0, 1.0));
@@ -81,21 +94,19 @@ const FRAG = /* glsl */ `
   }
 `;
 
+/**
+ * 建一块（或多块）地毯。
+ * 返回的 meshes 数组顺序与 level.mats 一致；单块关卡只有一个元素。
+ */
 export function createCarpet(level) {
   const N = GRID;
   const { w, h } = level.size;
+  const mats = matRegions(level);
 
-  const pattern = document.createElement('canvas');
-  pattern.width = 1024;
-  pattern.height = Math.max(256, Math.round((1024 * h) / w));
-  drawPattern(pattern.getContext('2d'), pattern.width, pattern.height, level.style);
-  const map = new THREE.CanvasTexture(pattern);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
-  map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
-
+  // 状态纹理（所有脚垫共用）
   const dataA = new Uint8Array(N * N * 4);
   const dataB = new Uint8Array(N * N * 4);
+  const dataC = new Uint8Array(N * N * 4);
   const mkTex = (data) => {
     const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat, THREE.UnsignedByteType);
     t.minFilter = THREE.LinearFilter;
@@ -107,34 +118,76 @@ export function createCarpet(level) {
   };
   const texA = mkTex(dataA);
   const texB = mkTex(dataB);
+  const texC = mkTex(dataC);
 
   const noiseTex = new THREE.CanvasTexture(makeNoiseCanvas(256));
   noiseTex.wrapS = noiseTex.wrapT = THREE.RepeatWrapping;
   noiseTex.minFilter = THREE.LinearFilter;
   noiseTex.magFilter = THREE.LinearFilter;
 
-  const geo = new THREE.PlaneGeometry(w, h, 128, 128);
   const pal = dirtPalette(level);
-  const uniforms = {
-    uMap: { value: map },
-    uTexA: { value: texA },
-    uTexB: { value: texB },
-    uNoise: { value: noiseTex },
-    uTime: { value: 0 },
-    uBrush: { value: new THREE.Vector3(99, 99, 0) },
-    uDust: { value: new THREE.Vector3(...pal.dust) },
-    uStain0: { value: new THREE.Vector3(...pal.stain0) },
-    uStain1: { value: new THREE.Vector3(...pal.stain1) },
-    uSusp: { value: new THREE.Vector3(...pal.susp) },
-  };
-  const mat = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: VERT,
-    fragmentShader: FRAG,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = 0.02;
+  const meshes = [];
+  const disposables = [];
+  // 每块脚垫：网格区域 + 世界矩形
+  const pieces = mats.length
+    ? mats.map((m) => ({ mat: m, rect: matWorldRect(level, m) }))
+    : [{ mat: null, rect: { x: 0, z: 0, w, h } }];
+
+  for (const piece of pieces) {
+    const { mat, rect } = piece;
+    // 纹样画布：每块脚垫单独一张（PET 纹样自带包边，看起来才像三块垫子）
+    const pattern = document.createElement('canvas');
+    pattern.width = 1024;
+    pattern.height = Math.max(256, Math.round((1024 * rect.h) / rect.w));
+    drawPattern(pattern.getContext('2d'), pattern.width, pattern.height, level.style);
+    const map = new THREE.CanvasTexture(pattern);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 8;
+    map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+    disposables.push(map);
+
+    // 几何体分段数按脚垫大小给，密度与原来一致（每格 ~1 段）
+    const segX = mat ? Math.max(4, mat.w) : 128;
+    const segY = mat ? Math.max(4, mat.h) : 128;
+    const geo = new THREE.PlaneGeometry(rect.w, rect.h, segX, segY);
+
+    // 把 UV 映射到状态纹理的子区域（单块关卡就是整张 0..1）
+    if (mat) {
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        uv.setXY(i, (mat.gx0 + u * (mat.gx1 - mat.gx0)) / N, (mat.gy0 + v * (mat.gy1 - mat.gy0)) / N);
+      }
+      uv.needsUpdate = true;
+    }
+
+    const uniforms = {
+      uMap: { value: map },
+      uTexA: { value: texA },
+      uTexB: { value: texB },
+      uTexC: { value: texC },
+      uNoise: { value: noiseTex },
+      uTime: { value: 0 },
+      uBrush: { value: new THREE.Vector3(99, 99, 0) },
+      uDust: { value: new THREE.Vector3(...pal.dust) },
+      uStain0: { value: new THREE.Vector3(...pal.stain0) },
+      uStain1: { value: new THREE.Vector3(...pal.stain1) },
+      uSusp: { value: new THREE.Vector3(...pal.susp) },
+      uMud: { value: new THREE.Vector3(...pal.mud) },
+    };
+    const material = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+    });
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(rect.x, 0.02, rect.z);
+    mesh.userData.rect = rect;
+    disposables.push(geo, material);
+    meshes.push(mesh);
+  }
 
   function update(world) {
     const nn = N * N;
@@ -148,32 +201,48 @@ export function createCarpet(level) {
       dataB[o + 1] = Math.min(255, Math.round(world.loosen[i] * 255));
       dataB[o + 2] = Math.min(255, Math.round(world.damage[i] * 255));
       dataB[o + 3] = Math.min(255, Math.round(world.fluff[i] * 255));
+      dataC[o] = Math.min(255, Math.round((world.mud ? world.mud[i] : 0) * 255));
     }
     texA.needsUpdate = true;
     texB.needsUpdate = true;
+    texC.needsUpdate = true;
   }
 
-  /** 把世界坐标转成工具的本地（plane local）坐标 */
-  function worldToLocal(x, z) {
-    return { x, y: -z };
-  }
-
-  function setBrush(localX, localY, strength) {
-    uniforms.uBrush.value.set(localX, localY, strength);
+  /** 工具凹陷：只作用在指针所在的那块脚垫上 */
+  function setBrush(worldX, worldZ, strength) {
+    for (const mesh of meshes) {
+      const r = mesh.userData.rect;
+      const localX = worldX - r.x;
+      const localY = r.z - worldZ;
+      const inside = Math.abs(localX) <= r.w / 2 && Math.abs(localY) <= r.h / 2;
+      if (inside && strength > 0) {
+        mesh.material.uniforms.uBrush.value.set(localX, localY, strength);
+      } else {
+        mesh.material.uniforms.uBrush.value.set(99, 99, 0);
+      }
+    }
   }
 
   function setTime(t) {
-    uniforms.uTime.value = t;
+    for (const mesh of meshes) {
+      mesh.material.uniforms.uTime.value = t;
+    }
   }
 
   function dispose() {
-    geo.dispose();
-    mat.dispose();
-    map.dispose();
+    for (const d of disposables) d.dispose();
     texA.dispose();
     texB.dispose();
+    texC.dispose();
     noiseTex.dispose();
   }
 
-  return { mesh, update, setBrush, setTime, worldToLocal, dispose };
+  return {
+    meshes,
+    mesh: meshes[0],
+    update,
+    setBrush,
+    setTime,
+    dispose,
+  };
 }

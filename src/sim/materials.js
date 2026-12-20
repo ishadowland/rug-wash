@@ -9,6 +9,9 @@ export const MATERIALS = {
   shag: { id: 'shag', name: '化纤长毛绒', hp: 120, sensitivity: { general: 0.8, orange: 0.85, oxygen: 1.0 } },
   oldwool: { id: 'oldwool', name: '老羊毛', hp: 80, sensitivity: { general: 1.15, orange: 1.3, oxygen: 1.9 } },
   heavywool: { id: 'heavywool', name: '加厚羊毛', hp: 140, sensitivity: { general: 0.9, orange: 1.05, oxygen: 1.25 } },
+  // 汽车脚垫：PET 橡胶绒面，物理抗性很高，对通用清洁剂几乎无损，
+  // 但用强力清洁剂代价极高（issue #2）
+  pet: { id: 'pet', name: 'PET 汽车脚垫', hp: 170, sensitivity: { general: 0.35, orange: 2.2, oxygen: 3.2 } },
 };
 
 export function getMaterial(id) {
