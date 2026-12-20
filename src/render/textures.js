@@ -583,20 +583,37 @@ function drawCarpetPrint(ctx, rnd, opts = {}) {
   const fcx = (fx0 + fx1) / 2;
   const fcy = (fy0 + fy1) / 2;
 
-  // ── 满地碎花：密集的小菱花（实物是「满地散花」，密度很高）
-  const step = 0.052;
+  // ── 满地碎花：实物是很密的一层「碎花 + 藤蔓」，分三层铺
+  // 1) 最密的小菱花（底噪）
+  const step = 0.038;
   let row = 0;
-  for (let y = fy0 + step * 0.6; y < fy1; y += step * 0.86, row++) {
+  for (let y = fy0 + step * 0.6; y < fy1; y += step * 0.85, row++) {
     for (let x = fx0 + (row % 2 ? step * 0.5 : 0); x < fx1; x += step) {
-      carpetSpeck(ctx, x + (rnd() - 0.5) * step * 0.5, y + (rnd() - 0.5) * step * 0.5, 0.0085 + rnd() * 0.0035, c);
+      carpetSpeck(ctx, x + (rnd() - 0.5) * step * 0.5, y + (rnd() - 0.5) * step * 0.5, 0.0068 + rnd() * 0.0028, c);
     }
   }
-  // 错行的大朵花
-  const big = 0.145;
+  // 2) 错行的小藤蔓（把底噪连成花藤的感觉）
+  const vine = 0.088;
+  row = 0;
+  for (let y = fy0 + vine * 0.55; y < fy1; y += vine * 0.92, row++) {
+    for (let x = fx0 + (row % 2 ? vine * 0.5 : 0); x < fx1; x += vine) {
+      ctx.strokeStyle = 'rgba(36,19,9,0.55)';
+      ctx.lineWidth = 0.0032;
+      ctx.beginPath();
+      ctx.moveTo(x - vine * 0.16, y);
+      ctx.quadraticCurveTo(x, y - vine * 0.16, x + vine * 0.16, y);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(220,199,156,0.5)';
+      ctx.lineWidth = 0.0022;
+      ctx.stroke();
+    }
+  }
+  // 3) 错行的大朵花
+  const big = 0.115;
   row = 0;
   for (let y = fy0 + big * 0.7; y < fy1; y += big, row++) {
     for (let x = fx0 + (row % 2 ? big * 0.5 : 0); x < fx1; x += big) {
-      carpetFlower(ctx, x, y, 0.015 + rnd() * 0.005, c, 6);
+      carpetFlower(ctx, x, y, 0.0135 + rnd() * 0.004, c, 6);
     }
   }
 
