@@ -154,19 +154,31 @@ CI / 文档 / 规范        ← 任何时候可合，不依赖别人
 
 | 分支 | Issue | 负责方 | 状态 | 主要改动文件 |
 |---|---|---|---|---|
-| `feat/ci-tests-collab-rules` | — | MCode | 🟡 PR #3 待合并 | `.github/workflows/ci.yml`、`.github/pull_request_template.md`、`AGENTS.md`、`docs/COLLABORATION.md`、`docs/KNOWN_ISSUES.md`、`tests/dirt.test.js`、`tests/playthrough.test.js`、`src/sim/storage.js`、`tests/storage.test.js`、`ops/deploy.sh` |
-| — | `#1` | Hermes | ✅ 已合入 `main`（`e880b25`） | `src/sim/{detergents,materials}.js`（新）、`src/sim/{levels,world,scoring}.js`、`src/main.js`、`src/render/scene.js`、`index.html`、`src/style.css`、`tests/detergents.test.js`（新）、`scripts/balance.mjs`、`docs/PRD.md`、`README.md` |
-| — | `#2` | 待认领 | ⏸ 阻塞（等设计问题确认） | 预估涉及 `src/sim/world.js` `src/sim/levels.js` `src/sim/materials.js` `src/render/{carpet,scene,textures}.js` `src/audio/audio.js` `index.html` `src/style.css` `src/main.js` |
+| `fix/issue-2-washer-voice-polish` | `#2` | MCode | 🟡 本 PR | `src/audio/audio.js`、`tests/audio.test.js`、`tests/car.test.js`、`docs/COLLABORATION.md` |
+| `feat/car-pressure-washer` | `#2` | MCode | ✅ 已合入 `main`（PR #8，`82b8ead`） | `src/sim/{mats,steps,tools,materials,levels,dirt,world}.js`（新 3 个）、`src/render/{carpet,scene,textures}.js`、`src/audio/audio.js`、`src/main.js`、`scripts/balance.mjs`、`tests/car.test.js`（新）、`tests/{levels,playthrough}.test.js`、`docs/PRD.md`、`README.md` |
+| `feat/ci-tests-collab-rules` | — | MCode | ✅ 已合入 `main`（PR #3，`ac5f30c`） | `.github/workflows/ci.yml`、`.github/pull_request_template.md`、`AGENTS.md`、`docs/COLLABORATION.md`、`docs/KNOWN_ISSUES.md`、`tests/dirt.test.js`、`tests/playthrough.test.js`、`src/sim/storage.js`、`tests/storage.test.js`、`ops/deploy.sh` |
+| `feat/issue-4-camera-controls` | `#4` | Hermes | ✅ 已合入 `main`（PR #6，`f731100`） | `src/render/scene.js`、`src/main.js`、`index.html`、`src/style.css`、`docs/{PRD,ART}.md`、`README.md` |
+| `feat/issue-5-audio-realism` | `#5` | Hermes | ✅ 已合入 `main`（PR #7，`d2853c0`） | `src/audio/audio.js`（整块重写为 `VOICES`）、`tests/audio.test.js`（新） |
 
-### #1 已合入后，仍然**很少被并行改动**的文件
+### 各分支合入后，仍然**很少被并行改动**的文件
 
-`#1` 之后，下列文件基本是"安全区"——把改动放这里可以最大限度避免冲突：
+下列文件基本是"安全区"——把改动放这里可以最大限度避免冲突：
 
 ```
-src/sim/dirt.js        src/sim/tools.js        src/sim/storage.js
-src/render/textures.js src/render/carpet.js    src/render/particles.js
-src/audio/audio.js     ops/deploy.sh           vite.config.js
+src/sim/dirt.js        src/sim/storage.js      src/sim/mats.js
+src/sim/tools.js       src/render/carpet.js    src/render/textures.js
+src/render/particles.js ops/deploy.sh           vite.config.js
 tests/dirt.test.js     tests/storage.test.js   tests/world.test.js
-tests/scoring.test.js  tests/levels.test.js    .github/**
-docs/ART.md
+tests/scoring.test.js  tests/levels.test.js    tests/car.test.js
+.github/**             docs/ART.md
 ```
+
+### ⚠️ 高冲突文件（并行改动频繁，动手前先看 `git log`）
+
+`src/main.js`（工具栏、步骤条、键盘映射、相机、HUD 都挂在这里）、
+`src/audio/audio.js`（`VOICES` 配方表，加一件工具就要加一条）、
+`src/render/scene.js`（拾取、相机、工具模型）、
+`README.md` 与 `docs/PRD.md`（每个分支都写"任务数/工具数/关卡数"）。
+
+**加新工具时别再写死工具件数**：工具总数按关卡变化（普通关 5 件、汽车脚垫 6 件），
+断言请按数据源动态生成，避免下一个分支再红一次。
