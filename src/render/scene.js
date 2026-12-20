@@ -608,7 +608,7 @@ export function createGameScene(container, level) {
     ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
-    const hits = raycaster.intersectObjects(carpet.meshes, false);
+    const hits = raycaster.intersectObjects(carpet.pickMeshes, false);
     for (const inter of hits) {
       if (!inter.uv) continue;
       return {
@@ -639,7 +639,10 @@ export function createGameScene(container, level) {
       const ly = rect.z - pz;
       if (Math.abs(lx) <= rect.w / 2 && Math.abs(ly) <= rect.h / 2) {
         const u = (lx + rect.w / 2) / rect.w;
-        const v = (rect.h / 2 - ly) / rect.h;
+        // ly 是脚垫局部坐标（+y 远离相机 = gy1 一侧），所以 v 要随 ly 增大而增大，
+        // 与 carpet.js 的 uv 映射一致；写成 (h/2 - ly) 会把前后调换，
+        // 读到的泥沙是垫子另一头的（issue #2：泥水飞溅强度会错位）。
+        const v = (rect.h / 2 + ly) / rect.h;
         const gx = Math.min(N - 1, Math.max(0, Math.floor(mat.gx0 + u * (mat.gx1 - mat.gx0))));
         const gy = Math.min(N - 1, Math.max(0, Math.floor(mat.gy0 + v * (mat.gy1 - mat.gy0))));
         const i = gy * N + gx;
