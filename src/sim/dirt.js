@@ -1,8 +1,12 @@
 /**
  * 初始污渍生成（纯函数，可单测，不依赖 three）。
- * 每个关卡返回 { dust, stain } 两个 Float32Array(GRID*GRID)，值域 0..1。
+ * 每个关卡返回 { dust, stain, mud } 三个 Float32Array(GRID*GRID)，值域 0..1。
+ *
+ * mud 是**固态泥沙**（issue #2）：吸尘、刷子都弄不动，只有高压水柱能把它冲散，
+ * 冲散后变成悬浮泥水，再用抽洗机抽走。
  */
 import { GRID } from './levels.js';
+import { matRegions, cellInMats } from './mats.js';
 
 function mulberry32(a) {
   return function () {
@@ -118,10 +122,45 @@ function addSplatter(arr, cx, cy, spread, count, rng, amt) {
   }
 }
 
+/**
+ * 在一块脚垫上铺一层固态泥沙（issue #2）。
+ * 边缘（贴近车内门槛的一侧）更脏，中间相对干净一些。
+ */
+function addMudLayer(mud, m, base, rng) {
+  const { gx0, gy0, gx1, gy1 } = m;
+  const w = Math.max(1, gx1 - gx0);
+  const h = Math.max(1, gy1 - gy0);
+  const p = Array.from({ length: 6 }, () => rng() * Math.PI * 2);
+  for (let gy = gy0; gy < gy1; gy++) {
+    for (let gx = gx0; gx < gx1; gx++) {
+      const nx = (gx - gx0) / w;
+      const ny = (gy - gy0) / h;
+      const n =
+        (Math.sin(nx * 5.1 + p[0]) * Math.cos(ny * 4.3 + p[1]) + Math.sin((nx + ny) * 9.7 + p[2]) * 0.5) / 1.5;
+      const n01 = 0.5 + 0.5 * n;
+      const speck = 0.7 + 0.6 * rng();
+      const edge = 1 + 0.45 * Math.pow(1 - Math.min(1, Math.min(nx, 1 - nx, ny, 1 - ny) * 3.2), 2);
+      mud[gy * GRID + gx] = Math.max(0, Math.min(1, base * (0.4 + 0.75 * n01) * speck * edge));
+    }
+  }
+}
+
+/** 只保留脚垫上的污渍，脚垫之间的缝隙是干净的车厢地板 */
+function maskToMats(arr, level) {
+  const mats = matRegions(level);
+  if (mats.length === 0) return;
+  for (let gy = 0; gy < GRID; gy++) {
+    for (let gx = 0; gx < GRID; gx++) {
+      if (!cellInMats(level, gx, gy)) arr[gy * GRID + gx] = 0;
+    }
+  }
+}
+
 export function buildDirt(level) {
   const rng = mulberry32((level.seed ?? 42) + 1000 * (level.dirtLevel ?? 1));
   const dust = new Float32Array(GRID * GRID);
   const stain = new Float32Array(GRID * GRID);
+  const mud = new Float32Array(GRID * GRID);
 
   switch (level.id) {
     case 'entrance': {
@@ -195,6 +234,28 @@ export function buildDirt(level) {
       addSplatter(stain, 70, 28, 24, 10, rng, 0.4);
       break;
     }
+    case 'car': {
+      // 车厢地板只有脚垫上有东西：三块脚垫铺满固态泥沙（后排更脏）
+      for (const m of matRegions(level)) {
+        const heavy = m.id === 'rear' ? 0.7 : 0.54;
+        addMudLayer(mud, m, heavy, rng);
+        const cx = (m.gx0 + m.gx1) / 2;
+        const cy = (m.gy0 + m.gy1) / 2;
+        addSplatter(mud, cx, cy, Math.min(m.w, m.h) * 0.45, 10, rng, 0.5);
+      }
+      // 薄薄一层浮灰（脚垫是橡胶绒面，没多少灰）
+      addDustBase(dust, 0.09, rng, 0.22);
+      // 车内油污与烟渍
+      addBlob(stain, 26, 40, 9, 0.6, rng);
+      addBlob(stain, 100, 50, 8, 0.55, rng);
+      addBlob(stain, 64, 100, 15, 0.68, rng, { irregular: 0.32 });
+      addSplatter(stain, 64, 100, 16, 5, rng, 0.35);
+      // 缝隙是车厢地板，不留污渍
+      maskToMats(dust, level);
+      maskToMats(stain, level);
+      maskToMats(mud, level);
+      break;
+    }
   }
-  return { dust, stain };
+  return { dust, stain, mud };
 }
