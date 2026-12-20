@@ -408,7 +408,7 @@ function drawBigWool(ctx, rnd) {
  * 印花是「平涂 + 奶油色勾边」的插画风格，不是写实织造。
  */
 const CARPET_COLORS = {
-  ground: '#7C0D15', // 深红地
+  ground: '#851017', // 深红地
   shade: '#4A070C', // 暗红（描边 / 阴影）
   cream: '#DCC79C', // 奶油色（勾边 / 角饰）
   tan: '#BE9B72', // 米金（边框带）
@@ -565,8 +565,13 @@ function drawCarpetPrint(ctx, rnd, opts = {}) {
   // 1 单位 = 1 个垫宽，各向同性：这样画出来的圆在世界里也是圆的
   ctx.setTransform(w, 0, 0, w, 0, 0);
 
-  const bw = 0.07; // 边框带宽度
-  const bind = 0.05; // 黑色包边宽度
+  // 边框带 / 包边 / 防滑钉都用**绝对尺寸**（米），
+  // 否则后排连体垫（1.29m 宽）会得到 6cm 宽的边框带，跟实物完全不像。
+  // 物理空间里 1 单位 = 1 个垫宽，所以米 → 物理单位要除以垫宽。
+  const ww = opts.worldW || 0; // 垫子的实际宽度（米）
+  const m = (x) => (ww > 0 ? x / ww : x); // 米 → 物理单位
+  const bw = ww > 0 ? Math.min(0.09, Math.max(0.012, m(0.020))) : 0.07; // 边框带 2.0cm
+  const bind = ww > 0 ? Math.min(0.06, Math.max(0.008, m(0.011))) : 0.05; // 黑色包边 1.1cm
 
   ctx.save();
   tracePath(ctx, outline);
@@ -597,23 +602,23 @@ function drawCarpetPrint(ctx, rnd, opts = {}) {
   row = 0;
   for (let y = fy0 + vine * 0.55; y < fy1; y += vine * 0.92, row++) {
     for (let x = fx0 + (row % 2 ? vine * 0.5 : 0); x < fx1; x += vine) {
-      ctx.strokeStyle = 'rgba(36,19,9,0.55)';
+      ctx.strokeStyle = 'rgba(36,19,9,0.62)';
       ctx.lineWidth = 0.0032;
       ctx.beginPath();
       ctx.moveTo(x - vine * 0.16, y);
       ctx.quadraticCurveTo(x, y - vine * 0.16, x + vine * 0.16, y);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(220,199,156,0.5)';
+      ctx.strokeStyle = 'rgba(220,199,156,0.62)';
       ctx.lineWidth = 0.0022;
       ctx.stroke();
     }
   }
   // 3) 错行的大朵花
-  const big = 0.115;
+  const big = 0.095;
   row = 0;
   for (let y = fy0 + big * 0.7; y < fy1; y += big, row++) {
     for (let x = fx0 + (row % 2 ? big * 0.5 : 0); x < fx1; x += big) {
-      carpetFlower(ctx, x, y, 0.0135 + rnd() * 0.004, c, 6);
+      carpetFlower(ctx, x, y, 0.0115 + rnd() * 0.0035, c, 6);
     }
   }
 
@@ -693,25 +698,27 @@ function drawCarpetPrint(ctx, rnd, opts = {}) {
   ctx.restore();
 
   // ── 防滑钉：规则点阵，压在印花上面
-  const scol = Math.max(8, Math.round(1 / 0.06));
-  const srow = Math.max(8, Math.round(ar / 0.06));
+  const studGap = ww > 0 ? m(0.026) : 0.06; // 钉距 2.6cm
+  const studR = ww > 0 ? m(0.0075) : 0.006; // 钉半径 7.5mm
+  const scol = Math.max(6, Math.round(1 / studGap));
+  const srow = Math.max(6, Math.round(ar / studGap));
   for (let r = 0; r < srow; r++) {
     for (let q = 0; q < scol; q++) {
       const cx = (q + 0.5) / scol;
       const cy = (r + 0.5) / srow;
       ctx.beginPath();
-      ctx.arc(cx, cy, 0.006, 0, Math.PI * 2);
+      ctx.arc(cx, cy, studR, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(18,8,8,0.30)';
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(cx - 0.002, cy - 0.002, 0.004, 0, Math.PI * 2);
+      ctx.arc(cx - studR * 0.33, cy - studR * 0.33, studR * 0.62, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255,214,160,0.16)';
       ctx.fill();
     }
   }
 
   // ── 短绒质感：横向织纹 + 颗粒
-  ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+  ctx.strokeStyle = 'rgba(0,0,0,0.04)';
   ctx.lineWidth = 0.0025;
   for (let y = 0; y < ar; y += 0.006) {
     ctx.beginPath();
@@ -927,7 +934,7 @@ export function renderCarpetPreview(canvas, level, world = null) {
       off.width = mw;
       off.height = mh;
       const octx = off.getContext('2d');
-      drawPattern(octx, mw, mh, level.style, { mat: m });
+      drawPattern(octx, mw, mh, level.style, { mat: m, worldW: ((m.gx1 - m.gx0) / GRID) * lw });
       // 状态叠加也要限制在垫子外形内，否则会画到缝隙里的车厢地板上
       octx.save();
       const outline = matPhysicalOutline(m, mh / mw);
