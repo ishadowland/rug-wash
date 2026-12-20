@@ -7,12 +7,15 @@ import * as THREE from 'three';
 const VERT = /* glsl */ `
   attribute float aSize;
   attribute float aAlpha;
+  attribute float aMode; // 0 = 柔和圆点；1 = 肥皂泡（透明泡身 + 亮泡壁）
   attribute vec3 aColor;
   varying float vAlpha;
+  varying float vMode;
   varying vec3 vColor;
   void main() {
     vColor = aColor;
     vAlpha = aAlpha;
+    vMode = aMode;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_PointSize = aSize * (340.0 / max(0.35, -mv.z));
     gl_Position = projectionMatrix * mv;
@@ -22,11 +25,20 @@ const VERT = /* glsl */ `
 const FRAG = /* glsl */ `
   precision mediump float;
   varying float vAlpha;
+  varying float vMode;
   varying vec3 vColor;
   void main() {
     vec2 c = gl_PointCoord - 0.5;
     float d = length(c);
-    float a = smoothstep(0.5, 0.08, d) * vAlpha;
+    float disc = smoothstep(0.5, 0.44, d);
+    float rim = smoothstep(0.30, 0.43, d); // 泡壁亮环
+    float a;
+    if (vMode > 0.5) {
+      // 肥皂泡：内部透明可见底，边缘一圈亮泡壁（issue #10 通用清洁剂）
+      a = disc * mix(0.26, 1.0, rim) * vAlpha;
+    } else {
+      a = smoothstep(0.5, 0.08, d) * vAlpha;
+    }
     if (a < 0.01) discard;
     gl_FragColor = vec4(vColor, a);
   }
@@ -41,10 +53,12 @@ export class Particles {
     this.colArr = new Float32Array(max * 3);
     this.sizeArr = new Float32Array(max);
     this.alphaArr = new Float32Array(max);
+    this.modeArr = new Float32Array(max);
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.posArr, 3));
     this.geo.setAttribute('aColor', new THREE.BufferAttribute(this.colArr, 3));
     this.geo.setAttribute('aSize', new THREE.BufferAttribute(this.sizeArr, 1));
     this.geo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alphaArr, 1));
+    this.geo.setAttribute('aMode', new THREE.BufferAttribute(this.modeArr, 1));
     this.geo.setDrawRange(0, 0);
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VERT,
@@ -76,6 +90,7 @@ export class Particles {
       drag: p.drag ?? 1.8,
       floor: p.floor !== false,
       flicker: p.flicker || 0,
+      mode: p.mode || 0,
     });
   }
 
@@ -115,6 +130,7 @@ export class Particles {
       this.colArr[n * 3 + 2] = it.color[2];
       this.sizeArr[n] = it.size + it.grow * it.age;
       this.alphaArr[n] = it.alpha * fade * (it.flicker ? 0.75 + 0.25 * Math.sin(it.age * 30 + i) : 1);
+      this.modeArr[n] = it.mode;
       n++;
     }
     this.geo.setDrawRange(0, n);
@@ -122,6 +138,7 @@ export class Particles {
     this.geo.attributes.aColor.needsUpdate = true;
     this.geo.attributes.aSize.needsUpdate = true;
     this.geo.attributes.aAlpha.needsUpdate = true;
+    this.geo.attributes.aMode.needsUpdate = true;
   }
 
   clear() {
