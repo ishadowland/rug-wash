@@ -154,7 +154,7 @@ CI / 文档 / 规范        ← 任何时候可合，不依赖别人
 
 | 分支 | Issue | 负责方 | 状态 | 主要改动文件 |
 |---|---|---|---|---|
-| `feat/ci-tests-collab-rules` | — | MCode | 进行中 | `.github/workflows/ci.yml`、`.github/pull_request_template.md`、`AGENTS.md`、`docs/COLLABORATION.md`、`tests/dirt.test.js`、`tests/playthrough.test.js` |
+| `feat/ci-tests-collab-rules` | — | MCode | 🟡 PR #3 待合并 | `.github/workflows/ci.yml`、`.github/pull_request_template.md`、`AGENTS.md`、`docs/COLLABORATION.md`、`docs/KNOWN_ISSUES.md`、`tests/dirt.test.js`、`tests/playthrough.test.js`、`src/sim/storage.js`、`tests/storage.test.js`、`ops/deploy.sh` |
 | — | `#1` | Hermes | ✅ 已合入 `main`（`e880b25`） | `src/sim/{detergents,materials}.js`（新）、`src/sim/{levels,world,scoring}.js`、`src/main.js`、`src/render/scene.js`、`index.html`、`src/style.css`、`tests/detergents.test.js`（新）、`scripts/balance.mjs`、`docs/PRD.md`、`README.md` |
 | — | `#2` | 待认领 | ⏸ 阻塞（等设计问题确认） | 预估涉及 `src/sim/world.js` `src/sim/levels.js` `src/sim/materials.js` `src/render/{carpet,scene,textures}.js` `src/audio/audio.js` `index.html` `src/style.css` `src/main.js` |
 
