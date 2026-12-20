@@ -32,7 +32,8 @@ describe('car level definition', () => {
     expect(car.mats.length).toBe(3);
     expect(car.tools.length).toBe(6);
     expect(car.tools[5]).toBe('washer');
-    expect(car.steps[0].id).toBe('rinse');
+    expect(car.steps.map((s) => s.id)).toEqual(['rinse', 'spray', 'brush', 'rinse2', 'dry', 'done']);
+    expect(car.steps.map((s) => s.tool)).toEqual(['washer', 'spray', 'brush', 'washer', 'dryer', null]);
     expect(car.steps[0].tool).toBe('washer');
     expect(stepsForLevel(car)).toEqual(CAR_STEPS);
   });
@@ -125,14 +126,31 @@ describe('car level: mud', () => {
     expect(w.mud[c.i]).toBeCloseTo(before, 6);
   });
 
-  it('the pressure washer breaks mud up into suspended dirt', () => {
+  it('the pressure washer breaks mud up and pushes part of it off the mat as runoff', () => {
     const w = new World(car);
     const c = findCell(w, (i) => w.mud[i] > 0.4);
     const mud0 = w.mud[c.i];
+    const D0 = w.getStats().D;
     runTool(w, 'washer', c.x, c.y, 1);
     expect(w.mud[c.i]).toBeLessThan(mud0 * 0.6);
     expect(w.susp[c.i]).toBeGreaterThan(0);
     expect(w.mudWashed).toBeGreaterThan(0);
+    // 一部分泥水直接被冲下脚垫：污渍总量真实下降、清洁度上升
+    expect(w.runoff).toBeGreaterThan(0);
+    expect(w.getStats().D).toBeLessThan(D0);
+    expect(w.getStats().cleanRatio).toBeGreaterThan(0);
+  });
+
+  it('the pressure washer flushes away suspended muddy water (second rinse)', () => {
+    const w = new World(car);
+    const c = findCell(w, (i) => w.mud[i] > 0.4);
+    runTool(w, 'washer', c.x, c.y, 0.6);
+    const susp0 = w.susp[c.i];
+    expect(susp0).toBeGreaterThan(0);
+    const runoff0 = w.runoff;
+    runTool(w, 'washer', c.x, c.y, 0.8);
+    expect(w.susp[c.i]).toBeLessThan(susp0 * 0.5);
+    expect(w.runoff).toBeGreaterThan(runoff0);
   });
 
   it('the pressure washer sprays much more water than the spray bottle', () => {
@@ -178,6 +196,23 @@ describe('car level: steps', () => {
     w.refreshStats();
     expect(w.stepDone[0]).toBe(true);
     expect(w.currentStep()).toBe(1);
+  });
+
+  it('step 4 (second rinse) needs mud cleared, susp low and washer used', () => {
+    const w = new World(car);
+    w.mud.fill(0.1);
+    w.refreshStats();
+    expect(w.stepDone[3]).toBe(false);
+    w.mud.fill(0);
+    w.susp.fill(0);
+    w.waterAdded = 0;
+    w.runoff = 0;
+    w.mudWashed = 0;
+    w.refreshStats();
+    expect(w.stepDone[3]).toBe(false);
+    w.waterAdded = 1;
+    w.refreshStats();
+    expect(w.stepDone[3]).toBe(true);
   });
 
   it('the rinse step stays open while mud remains', () => {

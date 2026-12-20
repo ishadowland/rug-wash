@@ -62,11 +62,15 @@ export const P = {
   wearSpray: 0.00026, // HP 磨损/格·秒（再乘清洁剂 wear × 材质敏感度）
   wearBrush: 0.00026,
   wearOver: 0.0036, // 已干净还继续猛刷（over-scrub）的额外 HP 磨损
-  // 高压洗车机（issue #2）
+  // 高压洗车机（issue #2，反馈改造：冲掉一部分泥沙 + 冲走悬浮泥水）
   washWet: 7.2, // 喷水量（喷雾的 3 倍）
-  washMud: 2.0, // 泥沙冲散速率（1/s）
+  washMud: 2.4, // 泥沙冲散/冲走速率（1/s）
+  washRunoff: 0.4, // 被冲动的泥沙中随泥水流下脚垫的比例（直接从剩余污渍扣除）
+  washSusp: 3.5, // 已悬浮泥水被二次水柱冲下脚垫的速率（1/s）
   washWear: 0.00012, // 水对纤维几乎无损
-  step1MudFrac: 0.08, // 泥沙冲散到初始的 8% 即算「冲洗泥沙」完成
+  step1MudFrac: 0.35, // 第一次高压冲洗：泥沙剩余 ≤ 初始 35% 即算完成
+  carFinalMudFrac: 0.02, // 二次冲洗：泥沙剩余 ≤ 初始泥沙的 2%
+  carFinalSuspFrac: 0.02, // 二次冲洗：悬浮污渍 ≤ 初始总污渍的 2%
 };
 
 export const STEP_DEFS = [
@@ -122,7 +126,8 @@ export class World {
     this.waterAdded = 0; // 累计喷出的水（格）
     this.waterExtracted = 0; // 累计抽走的水（格）
     this.extractedDirt = 0;
-    this.mudWashed = 0; // 累计被高压水柱冲散的泥沙
+    this.mudWashed = 0; // 累计被高压水柱冲动的泥沙
+    this.runoff = 0; // 随泥水流下脚垫、直接离开毯面的污渍（已计入清洁度）
     this.brushAgitation = 1;
     this.time = 0;
     this.stepDone = [false, false, false, false, false];
@@ -166,6 +171,7 @@ export class World {
       stain,
       susp,
       mud,
+      runoff: this.runoff,
       D,
       cleanRatio: this.D0 > 0 ? clamp(1 - D / this.D0, 0, 1) : 0,
       wetAvg: wet / CELLS,
@@ -206,11 +212,11 @@ export class World {
     const s = this._s || this.getStats();
     const done = this.stepDone;
     const steps = this.steps;
+    const idAt = (k) => (steps[k] ? steps[k].id : null);
 
-    // 步骤 1：默认是「干吸除尘」，汽车脚垫关卡覆盖为「冲洗泥沙」
+    // 步骤 1：默认「干吸除尘」，汽车脚垫是「冲洗泥沙」
     if (!done[0]) {
-      if (steps[0] && steps[0].id === 'rinse') {
-        // 泥沙被高压水柱冲散到初始的 8% 即算完成
+      if (idAt(0) === 'rinse') {
         if (this.mud0Total <= 0 || s.mud <= P.step1MudFrac * this.mud0Total) done[0] = true;
       } else if (this.dust0Total <= 0) {
         done[0] = true;
@@ -223,21 +229,20 @@ export class World {
       }
     }
 
-    // 步骤 2：预处理 / 少量清洁剂
+    // 步骤 2：预处理 / 清洁剂覆盖
     if (!done[1]) {
-      if (this.stain0Total <= 0) {
-        done[1] = true;
-      } else {
-        let tot = 0;
-        let cov = 0;
-        for (let i = 0; i < CELLS; i++) {
-          if (this.stain0[i] > 0.08) {
-            tot++;
-            if (this.sol[i] >= P.step2SolLevel) cov++;
-          }
+      const withMud = this.mud0Total > 0;
+      let tot = 0;
+      let cov = 0;
+      for (let i = 0; i < CELLS; i++) {
+        const target = this.stain0[i] > 0.08 || (withMud && this.mud0[i] > 0.08);
+        if (target) {
+          tot++;
+          if (this.sol[i] >= P.step2SolLevel) cov++;
         }
-        if (tot > 0 && cov / tot >= P.step2SolCoverage) done[1] = true;
       }
+      if (tot === 0) done[1] = true;
+      else if (cov / tot >= P.step2SolCoverage) done[1] = true;
     }
 
     // 步骤 3：刷洗去渍
@@ -245,9 +250,14 @@ export class World {
       done[2] = true;
     }
 
-    // 步骤 4：抽洗污水
+    // 步骤 4：抽洗污水（默认）/ 二次高压冲洗（汽车脚垫）
     if (!done[3]) {
-      if (s.susp <= P.step4SuspFrac * this.D0 && s.foamAvg <= P.step4FoamAvg && this.waterExtracted > 0) {
+      if (idAt(3) === 'rinse2') {
+        const mudOk = this.mud0Total <= 0 || s.mud <= P.carFinalMudFrac * this.mud0Total;
+        const suspOk = s.susp <= P.carFinalSuspFrac * this.D0;
+        const washed = this.waterAdded > 0 || this.runoff > 0 || this.mudWashed > 0;
+        if (mudOk && suspOk && washed) done[3] = true;
+      } else if (s.susp <= P.step4SuspFrac * this.D0 && s.foamAvg <= P.step4FoamAvg && this.waterExtracted > 0) {
         done[3] = true;
       }
     }
@@ -426,8 +436,9 @@ export class World {
         break;
       }
       case 'washer': {
-        // 高压洗车机：喷水量是喷雾的 3 倍，把固态泥沙冲散成悬浮泥水
-        // （泥沙是固体的，吸尘器和刷子都弄不动，只能靠水柱）
+        // 高压洗车机：喷水量是喷雾的 3 倍。
+        // 泥沙被水柱冲动后：一部分随泥水流下脚垫（直接从污渍量扣除 → 清洁度真实上升），
+        // 其余转为悬浮泥水；同时冲走已经悬浮的泥水（二次冲洗能进一步提洁净度）。
         const before = this.wet[i];
         const add = Math.min(1 - before, P.washWet * w * dt);
         if (add > 0) {
@@ -437,9 +448,17 @@ export class World {
         if (this.mud[i] > 0) {
           const take = this.mud[i] * Math.min(1, P.washMud * w * dt);
           this.mud[i] -= take;
-          this.susp[i] += take;
+          const off = take * P.washRunoff;
+          this.susp[i] += take - off;
+          this.runoff += off;
           this.mudWashed += take;
-        } else if (this.stain[i] > 0.05) {
+        }
+        if (this.susp[i] > 0) {
+          const wash = this.susp[i] * Math.min(1, P.washSusp * w * dt);
+          this.susp[i] -= wash;
+          this.runoff += wash;
+        }
+        if (this.mud[i] <= 0 && this.stain[i] > 0.05) {
           // 泥沙冲干净了，水柱只能把污渍打湿
           this.warn('mud-done');
         }
