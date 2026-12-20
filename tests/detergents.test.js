@@ -36,6 +36,14 @@ describe('detergents', () => {
     expect(getDetergent('nope').id).toBe('general');
     expect(getDetergent('oxygen').id).toBe('oxygen');
   });
+
+  it('每种清洁剂都有湿度加成 wetGain，且 通用 > 爆炸盐 > 大力橙 (issue #10)', () => {
+    for (const id of DETERGENT_ORDER) {
+      expect(DETERGENTS[id].wetGain).toBeGreaterThan(0);
+    }
+    expect(DETERGENTS.general.wetGain).toBeGreaterThan(DETERGENTS.oxygen.wetGain);
+    expect(DETERGENTS.oxygen.wetGain).toBeGreaterThan(DETERGENTS.orange.wetGain);
+  });
 });
 
 describe('materials & HP data', () => {
