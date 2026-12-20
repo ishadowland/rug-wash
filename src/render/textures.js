@@ -547,6 +547,7 @@ export function drawStateOverlay(ctx, w, h, a, palette = LIGHT_PALETTE, region =
       const loosen = a.loosen ? a.loosen[i] : 0;
       const damage = a.damage ? a.damage[i] : 0;
       const foam = a.foam ? a.foam[i] : 0;
+      const foamKind = a.foamKind ? a.foamKind[i] : 1;
       const mud = a.mud ? a.mud[i] : 0;
       let rr = 0;
       let gg = 0;
@@ -575,7 +576,10 @@ export function drawStateOverlay(ctx, w, h, a, palette = LIGHT_PALETTE, region =
       over(palette.mud[0] * 255, palette.mud[1] * 255, palette.mud[2] * 255, clamp01(mud * 0.92));
       over(30, 62, 100, clamp01(wet * 0.16));
       over(235, 232, 224, clamp01(damage * 0.55));
-      over(250, 252, 253, clamp01(foam * 0.85));
+      // 泡沫按清洁剂形态上色（issue #10）：通用偏淡蓝透明 / 大力橙纯白厚泡沫 / 爆炸盐冷白密泡
+      if (foamKind === 2) over(253, 251, 245, clamp01(foam * 0.92));
+      else if (foamKind === 3) over(242, 248, 253, clamp01(foam * 0.82));
+      else over(230, 244, 252, clamp01(foam * 0.55));
       const o = (y * rw + x) * 4;
       data[o] = rr | 0;
       data[o + 1] = gg | 0;
@@ -608,6 +612,7 @@ export function renderCarpetPreview(canvas, level, world = null) {
       susp: world.susp,
       wet: world.wet,
       foam: world.foam,
+      foamKind: world.foamKind,
       loosen: world.loosen,
       damage: world.damage,
       mud: world.mud,

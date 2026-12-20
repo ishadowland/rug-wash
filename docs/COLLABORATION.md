@@ -161,6 +161,7 @@ CI / 文档 / 规范        ← 任何时候可合，不依赖别人
 
 | 分支 | Issue | 负责方 | 状态 | 主要改动文件 |
 |---|---|---|---|---|
+| `fix/issue-10-spray-foam` | `#10`（含 `#1` 泡沫追加） | Gitncoding | 🟡 PR 待审 | `src/sim/{detergents,world}.js`、`src/render/{carpet,particles,scene,textures}.js`、`tests/foam.test.js`（新）、`docs/{PRD,ART,COLLABORATION}.md` |
 | `fix/issue-2-washer-voice-polish` | `#2` | MCode | 🟡 本 PR | `src/audio/audio.js`、`tests/audio.test.js`、`tests/car.test.js`、`docs/COLLABORATION.md` |
 | `feat/car-pressure-washer` | `#2` | MCode | ✅ 已合入 `main`（PR #8，`82b8ead`） | `src/sim/{mats,steps,tools,materials,levels,dirt,world}.js`（新 3 个）、`src/render/{carpet,scene,textures}.js`、`src/audio/audio.js`、`src/main.js`、`scripts/balance.mjs`、`tests/car.test.js`（新）、`tests/{levels,playthrough}.test.js`、`docs/PRD.md`、`README.md` |
 | `feat/ci-tests-collab-rules` | — | MCode | ✅ 已合入 `main`（PR #3，`ac5f30c`） | `.github/workflows/ci.yml`、`.github/pull_request_template.md`、`AGENTS.md`、`docs/COLLABORATION.md`、`docs/KNOWN_ISSUES.md`、`tests/dirt.test.js`、`tests/playthrough.test.js`、`src/sim/storage.js`、`tests/storage.test.js`、`ops/deploy.sh` |

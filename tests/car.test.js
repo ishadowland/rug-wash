@@ -289,7 +289,7 @@ describe('car level: full playthrough', () => {
     expect(phases.map((p) => p.done)).toEqual([true, true, true, true, true]);
     const total = phases.reduce((acc, p) => acc + p.t, 0);
     expect(total).toBeLessThan(car.timeLimit);
-  });
+  }, 20000); // 端到端模拟本身要跑 ~1–4s，默认 5s 超时在 CI 慢机上会偶发超时（PR #11 加）
 });
 
 describe('高压洗车机的音色（issue #2，衔接 issue #5 的 VOICES 多层拟真格式）', () => {

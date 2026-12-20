@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { GRID } from '../sim/levels.js';
+import { toolRadius } from '../sim/tools.js';
 import { createCarpet } from './carpet.js';
 import { Particles } from './particles.js';
 import { DETERGENTS } from '../sim/detergents.js';
@@ -69,6 +70,27 @@ function makeWoodCanvas() {
 
 function std(color, opts = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.1, ...opts });
+}
+
+/**
+ * 喷射锥（issue #10）：顶点在喷口 (~y=height, z=+apexZ)，底面是毯面上的覆盖圆。
+ * 用来替换原先「地毯上只看到一个圆圈」的反馈：锥形射流 + 落地圆环一起显示喷到哪。
+ */
+function buildJetConeGeo(radius, height, apexZ, segs = 28) {
+  const pos = [];
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2;
+    const a1 = ((i + 1) / segs) * Math.PI * 2;
+    pos.push(
+      0, height, apexZ,
+      Math.cos(a0) * radius, 0, Math.sin(a0) * radius,
+      Math.cos(a1) * radius, 0, Math.sin(a1) * radius
+    );
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function buildToolModels() {
@@ -370,6 +392,34 @@ export function createGameScene(container, level) {
   }
   scene.add(tools.root);
 
+  // 喷射锥形指示（issue #10）：喷口 → 毯面覆盖圆的一束锥形射流 + 落地圆环
+  // 只在选中「清洁喷雾」时显示，颜色随清洁剂变化，按下时更亮
+  const sprayRadius = (toolRadius('spray') / GRID) * level.size.w; // 网格半径 → 世界坐标米
+  const jetGroup = new THREE.Group();
+  const jetConeMat = new THREE.MeshBasicMaterial({
+    color: 0x8fd0ff,
+    transparent: true,
+    opacity: 0.12,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const jetCone = new THREE.Mesh(buildJetConeGeo(sprayRadius * 0.9, 0.3, 0.11), jetConeMat);
+  jetCone.position.y = 0.02;
+  const jetRingMat = new THREE.MeshBasicMaterial({
+    color: 0x8fd0ff,
+    transparent: true,
+    opacity: 0.4,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const jetRing = new THREE.Mesh(new THREE.RingGeometry(sprayRadius * 0.86, sprayRadius, 44), jetRingMat);
+  jetRing.rotation.x = -Math.PI / 2;
+  jetRing.position.y = 0.035;
+  jetGroup.add(jetCone, jetRing);
+  jetGroup.visible = false;
+  scene.add(jetGroup);
+
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const planeY = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.02);
@@ -553,25 +603,98 @@ export function createGameScene(container, level) {
         });
       }
     } else if (tool === 'spray') {
-      spawnAcc.mist += dt * 110 * reduceK;
+      const det = DETERGENTS[state.detergent] || DETERGENTS.general;
+      const R = (toolRadius('spray') / N) * w; // 喷雾覆盖半径（世界坐标）
+      // (a) 雾滴：从喷口出发、落在覆盖圆内，形成看得见的锥形射流（issue #10）
+      spawnAcc.mist += dt * 120 * reduceK;
       while (spawnAcc.mist >= 1) {
         spawnAcc.mist--;
-        const a = (Math.random() - 0.5) * 1.3;
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.sqrt(Math.random()) * R;
+        const tx = px + Math.cos(a) * rr;
+        const tz = pz + Math.sin(a) * rr;
+        const ox = px + (Math.random() - 0.5) * 0.04;
+        const oz = pz + 0.11 + (Math.random() - 0.5) * 0.03;
+        const oy = 0.24 + (Math.random() - 0.5) * 0.04;
+        const T = 0.15 + Math.random() * 0.07;
         particles.spawn({
-          x: px + Math.sin(a) * 0.12 + (Math.random() - 0.5) * 0.05,
-          y: 0.25 + Math.random() * 0.06,
-          z: pz + 0.1 + Math.cos(a) * 0.06,
-          vx: Math.sin(a) * 0.55,
-          vy: -0.25 - Math.random() * 0.35,
-          vz: Math.cos(a) * 0.45 + 0.1,
-          life: 0.42 + Math.random() * 0.25,
-          size: 0.02 + Math.random() * 0.02,
-          grow: 0.07,
+          x: ox,
+          y: oy,
+          z: oz,
+          vx: (tx - ox) / T,
+          vy: (0.03 - oy) / T,
+          vz: (tz - oz) / T,
+          life: T,
+          size: 0.014 + Math.random() * 0.016,
+          grow: 0.05,
           color: state.mistColor,
           alpha: 0.5,
           gravity: -0.25,
-          drag: 2.6,
+          drag: 0.6,
         });
+      }
+      // (b) 泡沫：按清洁剂形态落在毯面覆盖区域内（issue #1 追加 / #10）
+      //     通用 = 大颗透明皂泡（少、大、慢）；大力橙 = 白色厚泡沫（量大）；
+      //     爆炸盐 = 密集小泡（小而多、轻快、最难洗）
+      const k = det.foamKind;
+      const foamRate = k === 1 ? 18 : k === 2 ? 80 : 100;
+      spawnAcc.bubble += dt * foamRate * reduceK;
+      while (spawnAcc.bubble >= 1) {
+        spawnAcc.bubble--;
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.sqrt(Math.random()) * R * 0.92;
+        const fx = px + Math.cos(a) * rr;
+        const fz = pz + Math.sin(a) * rr;
+        if (k === 1) {
+          particles.spawn({
+            x: fx,
+            y: 0.03,
+            z: fz,
+            vx: 0,
+            vy: 0.04 + Math.random() * 0.05,
+            vz: 0,
+            life: 0.9 + Math.random() * 0.6,
+            size: 0.1 + Math.random() * 0.11,
+            grow: 0.03,
+            color: det.foamColor,
+            alpha: 0.9,
+            gravity: 0.04,
+            drag: 1.8,
+            mode: 1, // 泡泡环：透明泡身 + 亮泡壁
+          });
+        } else if (k === 2) {
+          particles.spawn({
+            x: fx,
+            y: 0.03,
+            z: fz,
+            vx: (Math.random() - 0.5) * 0.08,
+            vy: 0.1 + Math.random() * 0.1,
+            vz: (Math.random() - 0.5) * 0.08,
+            life: 0.55 + Math.random() * 0.45,
+            size: 0.05 + Math.random() * 0.055,
+            grow: 0.03,
+            color: det.foamColor,
+            alpha: 0.92,
+            gravity: 0.18,
+            drag: 2.2,
+          });
+        } else {
+          particles.spawn({
+            x: fx,
+            y: 0.03,
+            z: fz,
+            vx: (Math.random() - 0.5) * 0.12,
+            vy: 0.14 + Math.random() * 0.14,
+            vz: (Math.random() - 0.5) * 0.12,
+            life: 0.32 + Math.random() * 0.28,
+            size: 0.022 + Math.random() * 0.03,
+            grow: 0.015,
+            color: det.foamColor,
+            alpha: 0.85,
+            gravity: 0.12,
+            drag: 2.4,
+          });
+        }
       }
     } else if (tool === 'brush') {
       const rate = 26 + Math.min(60, speed * 30);
@@ -683,22 +806,43 @@ export function createGameScene(container, level) {
     state.down = !!st.down;
     state.bob += dt * 2.1;
 
-    const model = tools.models[state.toolId];
-    if (model) {
-      const hover = state.down ? 0.0 : 0.13;
-      model.position.set(state.toolX, hover + Math.sin(state.bob) * 0.008 + (state.down ? 0 : 0.0), state.toolZ);
-      const sp = Math.min(1, (st.speed || 0) / 2.2);
-      const targetTiltX = state.down ? 0.05 + sp * 0.05 : -0.04;
-      const targetTiltZ = state.down ? -sp * 0.08 : 0.03;
-      model.rotation.x += (targetTiltX - model.rotation.x) * Math.min(1, dt * 10);
-      model.rotation.z += (targetTiltZ - model.rotation.z) * Math.min(1, dt * 10);
-    }
-
-    // 清洁剂颜色：喷雾粒子 + 瓶身标签随清洁剂变化
+    // 清洁剂颜色：喷雾粒子 + 瓶身标签 + 喷射锥随清洁剂变化
     const det = DETERGENTS[world.detergent] || DETERGENTS.general;
     state.mistColor = hexToRgb01(det.color);
     const sprayLabel = tools.models.spray.userData.label;
     if (sprayLabel) sprayLabel.material.color.set(det.color);
+
+    const model = tools.models[state.toolId];
+    if (model) {
+      const hover = state.down ? 0.0 : 0.13;
+      // 喷壶（issue #10）：瓶身后撤一点，瓶口倾斜后正好对着指针处喷
+      const zOff = state.toolId === 'spray' ? -0.3 : 0;
+      model.position.set(state.toolX, hover + Math.sin(state.bob) * 0.008, state.toolZ + zOff);
+      const sp = Math.min(1, (st.speed || 0) / 2.2);
+      let targetTiltX = state.down ? 0.05 + sp * 0.05 : -0.04;
+      let targetTiltZ = state.down ? -sp * 0.08 : 0.03;
+      if (state.toolId === 'spray') {
+        // 喷瓶不再竖着：瓶口朝向毯面目标点（按下时倾得更低）
+        targetTiltX = state.down ? 0.82 : 0.34;
+        targetTiltZ = state.down ? -sp * 0.03 : 0.02;
+      }
+      const k = Math.min(1, dt * 10);
+      model.rotation.x += (targetTiltX - model.rotation.x) * k;
+      model.rotation.z += (targetTiltZ - model.rotation.z) * k;
+    }
+
+    // 喷射锥形指示：只在喷雾工具时显示，颜色跟清洁剂，按下时更亮
+    const spraying = state.toolId === 'spray';
+    jetGroup.visible = spraying;
+    if (spraying) {
+      jetGroup.position.set(state.toolX, 0, state.toolZ);
+      jetConeMat.color.set(det.color);
+      jetRingMat.color.set(det.color);
+      const k = Math.min(1, dt * 12);
+      jetConeMat.opacity += ((state.down ? 0.22 : 0.1) - jetConeMat.opacity) * k;
+      jetRingMat.opacity += ((state.down ? 0.8 : 0.38) - jetRingMat.opacity) * k;
+    }
+
     if (state.down) emit(dt, state.toolX, 0.02, state.toolZ, st.speed || 0);
     particles.update(dt);
 
@@ -723,6 +867,10 @@ export function createGameScene(container, level) {
     floor.geometry.dispose();
     floor.material.dispose();
     woodTex.dispose();
+    jetCone.geometry.dispose();
+    jetRing.geometry.dispose();
+    jetConeMat.dispose();
+    jetRingMat.dispose();
     props.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {

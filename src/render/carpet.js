@@ -19,7 +19,9 @@ const VERT = /* glsl */ `
     vUv = uv;
     vec3 p = position;
     float d = distance(p.xy, uBrush.xy);
-    float dip = smoothstep(0.35, 0.0, d) * 0.045 * uBrush.z;
+    // 凹陷上限 0.018：地毯 mesh 在 y=0.02，凹太深会穿到 y=0 的木地板下面，
+    // 看起来像毯面上出现一块圆形木地板（issue #10 缺陷）——必须留在地板之上
+    float dip = smoothstep(0.35, 0.0, d) * 0.018 * uBrush.z;
     float ripple = (sin(p.x * 9.0 + uTime * 1.1) + sin(p.y * 7.0 - uTime * 0.8)) * 0.003;
     p.z += ripple - dip;
     vec4 wp = modelMatrix * vec4(p, 1.0);
@@ -52,6 +54,7 @@ const FRAG = /* glsl */ `
     float dust = A.r, stain = A.g, susp = A.b, wet = A.a;
     float foam = B.r, loosen = B.g, damage = B.b, fluff = B.a;
     float mud = C.r;
+    float foamKind = C.g; // 泡沫形态：0 无 / 1 通用(0.33) / 2 大力橙(0.67) / 3 爆炸盐(1.0)
 
     float grain = texture2D(uNoise, vUv * 20.0).r;
     float grain2 = texture2D(uNoise, vUv * 52.0 + vec2(0.37, 0.11)).r;
@@ -75,9 +78,31 @@ const FRAG = /* glsl */ `
     col *= 1.0 - wet * 0.42;
     col = mix(col, col * vec3(0.86, 0.9, 0.98), wet * 0.35);
 
+    // 泡沫（issue #1 追加 / #10）：三种清洁剂形态明显不同
+    //   通用   = 大颗肥皂泡、透明（只有大泡轮廓，毯面纹理透得出来）
+    //   大力橙 = 白色厚泡沫、不透明、覆盖均匀
+    //   爆炸盐 = 密集高密度小泡、不透明
     float fa = clamp(foam * 1.25, 0.0, 1.0);
-    float bubbles = smoothstep(0.30, 0.72, grain2);
-    col = mix(col, vec3(0.97, 0.985, 0.99), fa * (0.52 + 0.46 * bubbles));
+    float kOx = step(0.835, foamKind);
+    float kOr = step(0.5, foamKind) * (1.0 - kOx);
+    float kGe = clamp(1.0 - kOr - kOx, 0.0, 1.0);
+    // 通用：大颗透明皂泡（低/中频噪点勾出大泡与泡壁）
+    float bigBody = smoothstep(0.36, 0.52, grain);
+    float bigRim = smoothstep(0.40, 0.50, grain) * (1.0 - smoothstep(0.56, 0.70, grain));
+    float genA = fa * (0.08 + 0.2 * bigBody + 0.7 * bigRim);
+    // 大力橙：白色厚泡沫（高频泡沫颗粒 + 厚覆盖）
+    float orBub = smoothstep(0.28, 0.70, grain2);
+    float orA = fa * (0.80 + 0.18 * orBub);
+    // 爆炸盐：密集小泡（更细的泡粒 + 双频叠加）
+    float oxBub = smoothstep(0.22, 0.52, grain2) * (0.55 + 0.45 * smoothstep(0.30, 0.70, grain));
+    float oxA = fa * (0.56 + 0.38 * oxBub);
+
+    vec3 foamCol =
+      vec3(0.84, 0.94, 1.00) * kGe +
+      vec3(0.99, 0.985, 0.96) * kOr +
+      vec3(0.95, 0.975, 1.00) * kOx;
+    float foamA = genA * kGe + orA * kOr + oxA * kOx;
+    col = mix(col, foamCol, clamp(foamA, 0.0, 1.0));
 
     vec3 N = normalize(vec3((grain2 - 0.5) * 0.30, 1.0, (grain - 0.5) * 0.30));
     vec3 L = normalize(vec3(-0.45, 0.86, 0.38));
@@ -202,6 +227,7 @@ export function createCarpet(level) {
       dataB[o + 2] = Math.min(255, Math.round(world.damage[i] * 255));
       dataB[o + 3] = Math.min(255, Math.round(world.fluff[i] * 255));
       dataC[o] = Math.min(255, Math.round((world.mud ? world.mud[i] : 0) * 255));
+      dataC[o + 1] = Math.min(255, Math.round(((world.foamKind ? world.foamKind[i] : 0) / 3) * 255));
     }
     texA.needsUpdate = true;
     texB.needsUpdate = true;
