@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { GRID } from '../sim/levels.js';
 import { toolRadius } from '../sim/tools.js';
+import { matRegions, matWorldRect } from '../sim/mats.js';
 import { createCarpet } from './carpet.js';
 import { Particles } from './particles.js';
 import { DETERGENTS } from '../sim/detergents.js';
@@ -420,6 +421,60 @@ export function createGameScene(container, level) {
   jetGroup.visible = false;
   scene.add(jetGroup);
 
+  // 高压冲洗时沿脚垫边缘流出的泥水（纯视觉：粒子 + 地板上渐渐晕开的泥水渍）
+  const matInfos = matRegions(level).map((mat) => ({ mat, rect: matWorldRect(level, mat) }));
+  const runoffGroup = new THREE.Group();
+  const puddleCanvas = document.createElement('canvas');
+  puddleCanvas.width = puddleCanvas.height = 128;
+  {
+    const pc = puddleCanvas.getContext('2d');
+    const blobs = [
+      [64, 64, 60],
+      [42, 62, 34],
+      [86, 58, 36],
+      [66, 86, 32],
+    ];
+    for (const [cx, cy, rr] of blobs) {
+      const g = pc.createRadialGradient(cx, cy, 2, cx, cy, rr);
+      g.addColorStop(0, 'rgba(54,38,22,0.86)');
+      g.addColorStop(0.55, 'rgba(58,42,24,0.62)');
+      g.addColorStop(1, 'rgba(58,42,24,0)');
+      pc.fillStyle = g;
+      pc.beginPath();
+      pc.arc(cx, cy, rr, 0, Math.PI * 2);
+      pc.fill();
+    }
+  }
+  const puddleTex = new THREE.CanvasTexture(puddleCanvas);
+  puddleTex.colorSpace = THREE.SRGBColorSpace;
+  const puddleMat = new THREE.MeshBasicMaterial({
+    map: puddleTex,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const puddles = [];
+  for (const info of matInfos) {
+    const { rect } = info;
+    const spots = [
+      [rect.x - rect.w / 2 - 0.045, rect.z + rect.h * 0.16],
+      [rect.x + rect.w / 2 + 0.045, rect.z - rect.h * 0.18],
+      [rect.x - rect.w * 0.16, rect.z + rect.h / 2 + 0.04],
+      [rect.x + rect.w * 0.2, rect.z - rect.h / 2 - 0.04],
+    ];
+    for (const [x, z] of spots) {
+      const geo = new THREE.CircleGeometry(0.075, 20);
+      const mesh = new THREE.Mesh(geo, puddleMat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(x, 0.012, z);
+      mesh.scale.setScalar(0.001);
+      runoffGroup.add(mesh);
+      puddles.push({ mesh, phase: Math.random() * Math.PI * 2 });
+    }
+  }
+  runoffGroup.visible = matInfos.length > 0;
+  scene.add(runoffGroup);
+
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const planeY = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.02);
@@ -432,7 +487,7 @@ export function createGameScene(container, level) {
     inited: false,
     down: false,
     bob: 0,
-    spawnAcc: { dust: 0, mist: 0, bubble: 0, drop: 0, air: 0, jet: 0 },
+    spawnAcc: { dust: 0, mist: 0, bubble: 0, drop: 0, air: 0, jet: 0, runoff: 0, mudSplash: 0 },
     reduced: false,
     mistColor: [0.78, 0.9, 1],
   };
@@ -572,9 +627,50 @@ export function createGameScene(container, level) {
   setTool(state.toolId);
   resize();
 
+  /** 世界坐标 → 所在脚垫上的网格格（与 carpet.js 的 uv 映射一致） */
+  function matCellAt(px, pz, world) {
+    if (!world || !matInfos.length) return null;
+    for (const info of matInfos) {
+      const { mat, rect } = info;
+      const lx = px - rect.x;
+      const ly = rect.z - pz;
+      if (Math.abs(lx) <= rect.w / 2 && Math.abs(ly) <= rect.h / 2) {
+        const u = (lx + rect.w / 2) / rect.w;
+        const v = (rect.h / 2 - ly) / rect.h;
+        const gx = Math.min(N - 1, Math.max(0, Math.floor(mat.gx0 + u * (mat.gx1 - mat.gx0))));
+        const gy = Math.min(N - 1, Math.max(0, Math.floor(mat.gy0 + v * (mat.gy1 - mat.gy0))));
+        const i = gy * N + gx;
+        return {
+          info,
+          mud: world.mud ? world.mud[i] || 0 : 0,
+          susp: world.susp ? world.susp[i] || 0 : 0,
+        };
+      }
+    }
+    return null;
+  }
+
+  /** 指针所在脚垫的最近边缘点 + 向外法线 */
+  function nearestMatEdge(info, px, pz) {
+    const r = info.rect;
+    const left = r.x - r.w / 2;
+    const right = r.x + r.w / 2;
+    const near = r.z + r.h / 2;
+    const far = r.z - r.h / 2;
+    const dl = Math.abs(px - left);
+    const dr = Math.abs(px - right);
+    const dn = Math.abs(pz - near);
+    const df = Math.abs(pz - far);
+    const m = Math.min(dl, dr, dn, df);
+    if (m === dl) return { x: left, z: pz, nx: -1, nz: 0, tx: 0, tz: 1 };
+    if (m === dr) return { x: right, z: pz, nx: 1, nz: 0, tx: 0, tz: 1 };
+    if (m === dn) return { x: px, z: near, nx: 0, nz: 1, tx: 1, tz: 0 };
+    return { x: px, z: far, nx: 0, nz: -1, tx: 1, tz: 0 };
+  }
+
   const spawnAcc = state.spawnAcc;
 
-  function emit(dt, px, py, pz, speed) {
+  function emit(dt, px, py, pz, speed, world) {
     const tool = state.toolId;
     const down = state.down;
     if (!down) return;
@@ -765,6 +861,57 @@ export function createGameScene(container, level) {
           drag: ground ? 2.4 : 0.5,
         });
       }
+      // 泥水飞溅 + 从脚垫边缘流到车厢地板（反馈第 2 条）
+      const cell = matCellAt(px, pz, world);
+      const dirty = cell ? Math.min(1, cell.mud * 1.4 + cell.susp * 1.1) : 0;
+      if (cell && dirty > 0.02) {
+        spawnAcc.mudSplash += dt * 90 * dirty * reduceK;
+        while (spawnAcc.mudSplash >= 1) {
+          spawnAcc.mudSplash--;
+          const a = Math.random() * Math.PI * 2;
+          const r = 0.03 + Math.random() * 0.24;
+          const x = px + Math.cos(a) * r;
+          const z = pz + Math.sin(a) * r * 0.65;
+          particles.spawn({
+            x,
+            y: 0.025 + Math.random() * 0.04,
+            z,
+            vx: Math.cos(a) * (0.45 + Math.random() * 0.9),
+            vy: 0.3 + Math.random() * 0.45,
+            vz: Math.sin(a) * (0.35 + Math.random() * 0.7),
+            life: 0.45 + Math.random() * 0.35,
+            size: 0.02 + Math.random() * 0.024,
+            grow: 0.024,
+            color: [0.34, 0.23, 0.12],
+            alpha: 0.72,
+            gravity: -1.5,
+            drag: 2.0,
+          });
+        }
+        spawnAcc.runoff += dt * 70 * dirty * reduceK;
+        while (spawnAcc.runoff >= 1) {
+          spawnAcc.runoff--;
+          const e = nearestMatEdge(cell.info, px, pz);
+          const along = (Math.random() - 0.5) * 0.2;
+          const x = e.x + e.tx * along + e.nx * 0.012;
+          const z = e.z + e.tz * along + e.nz * 0.012;
+          particles.spawn({
+            x,
+            y: 0.022 + Math.random() * 0.02,
+            z,
+            vx: e.nx * (0.38 + Math.random() * 0.55) + e.tx * (Math.random() - 0.5) * 0.35,
+            vy: 0.015 + Math.random() * 0.06,
+            vz: e.nz * (0.38 + Math.random() * 0.55) + e.tz * (Math.random() - 0.5) * 0.35,
+            life: 0.7 + Math.random() * 0.55,
+            size: 0.022 + Math.random() * 0.026,
+            grow: 0.035,
+            color: [0.3, 0.21, 0.12],
+            alpha: 0.72,
+            gravity: -0.7,
+            drag: 1.15,
+          });
+        }
+      }
     } else if (tool === 'dryer') {
       spawnAcc.air += dt * 44 * reduceK;
       while (spawnAcc.air >= 1) {
@@ -843,13 +990,27 @@ export function createGameScene(container, level) {
       jetRingMat.opacity += ((state.down ? 0.8 : 0.38) - jetRingMat.opacity) * k;
     }
 
-    if (state.down) emit(dt, state.toolX, 0.02, state.toolZ, st.speed || 0);
+    if (state.down) emit(dt, state.toolX, 0.02, state.toolZ, st.speed || 0, world);
     particles.update(dt);
 
     // 地毯纹理 + 工具凹陷
     carpet.update(world);
     carpet.setTime(st.time || 0);
     carpet.setBrush(state.toolX, state.toolZ, state.down ? 1 : 0);
+
+    // 冲下的泥水在脚垫边缘 / 车厢地板上晕开（纯视觉，不计入判定）
+    const runoffStrength = Math.min(1, (world.runoff || 0) / 45);
+    if (matInfos.length) {
+      runoffGroup.visible = runoffStrength > 0.005;
+      if (runoffStrength > 0.005) {
+        const t = st.time || 0;
+        for (const p of puddles) {
+          const k = runoffStrength * (0.86 + 0.14 * Math.sin(t * 0.9 + p.phase));
+          p.mesh.scale.setScalar(Math.max(0.001, k));
+        }
+        puddleMat.opacity = Math.min(0.88, runoffStrength * 0.85);
+      }
+    }
 
     // 水桶水位（抽出来的脏水）
     const fill = Math.min(1, world.waterExtracted / (N * N * 0.28));
@@ -871,6 +1032,9 @@ export function createGameScene(container, level) {
     jetRing.geometry.dispose();
     jetConeMat.dispose();
     jetRingMat.dispose();
+    for (const p of puddles) p.mesh.geometry.dispose();
+    puddleMat.dispose();
+    puddleTex.dispose();
     props.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
