@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>洗地毯 · Rug Wash</title>
+  <meta name="description" content="按真实流程把一块脏地毯洗干净的解压 3D 小游戏：吸尘、喷雾、刷洗、抽洗、吹干梳理。" />
+  <meta name="theme-color" content="#F6F1E8" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23C96F4A'/%3E%3Cpath d='M12 22h40v20H12z' fill='%23F6F1E8'/%3E%3Cpath d='M18 22v20M26 22v20M34 22v20M42 22v20' stroke='%23C96F4A' stroke-width='3'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <div id="app">
+    <!-- 任务列表 -->
+    <section id="screen-list" class="screen active">
+      <header class="list-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">🧶</span>
+          <div>
+            <h1>洗地毯 <span class="en">Rug Wash</span></h1>
+            <p class="tagline">一盆温水，一把刷子，把灰尘和烦恼一起洗掉。</p>
+          </div>
+        </div>
+        <div class="list-actions">
+          <div class="points-pill" id="total-points" title="累计任务分">累计 <b>0</b> 分</div>
+          <button class="icon-btn" id="btn-sound-list" aria-label="声音开关" title="声音开关">🔊</button>
+        </div>
+      </header>
+      <main class="list-main">
+        <div id="task-grid" class="task-grid"></div>
+        <p class="list-foot">真实流程：先干吸 → 喷清洁剂 → 刷洗 → 抽洗 → 吹干梳理。顺序做错会更费力气哦。</p>
+      </main>
+    </section>
+
+    <!-- 游玩 -->
+    <section id="screen-play" class="screen">
+      <header class="hud">
+        <button class="icon-btn hud-back" id="btn-back" title="返回任务列表" aria-label="返回任务列表">←</button>
+        <div class="hud-title">
+          <span id="hud-level-name">—</span>
+          <span class="hud-sub" id="hud-level-sub">—</span>
+        </div>
+        <div class="hud-timer" id="hud-timer" title="剩余时间">05:00</div>
+        <div class="hud-meters">
+          <div class="meter">
+            <span class="meter-label">洁净</span>
+            <div class="meter-bar"><i id="bar-clean" class="clean"></i></div>
+            <span class="meter-val" id="val-clean">0%</span>
+          </div>
+          <div class="meter">
+            <span class="meter-label">损伤</span>
+            <div class="meter-bar"><i id="bar-damage" class="damage"></i></div>
+            <span class="meter-val" id="val-damage">0%</span>
+          </div>
+          <div class="meter">
+            <span class="meter-label">湿度</span>
+            <div class="meter-bar"><i id="bar-wet" class="wet"></i></div>
+            <span class="meter-val" id="val-wet">0%</span>
+          </div>
+        </div>
+        <div class="hud-actions">
+          <button class="icon-btn" id="btn-pause" title="暂停 (空格)" aria-label="暂停">⏸</button>
+          <button class="icon-btn" id="btn-sound-play" title="声音开关" aria-label="声音开关">🔊</button>
+        </div>
+      </header>
+
+      <ol class="steps" id="steps" aria-label="清洁步骤"></ol>
+
+      <div class="stage" id="stage">
+        <div class="hint-bubble" id="hint">按住拖动开始清洁</div>
+        <div class="stack" id="stage-stack"></div>
+        <div class="pause-overlay hidden" id="pause-overlay">
+          <div class="pause-card">
+            <h2>暂停中</h2>
+            <p>休息一下，地毯不会跑。</p>
+            <div class="pause-actions">
+              <button class="btn primary" id="btn-resume">继续清洗</button>
+              <button class="btn ghost" id="btn-quit">返回列表</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="toolbar">
+        <div class="tools" id="tools" role="toolbar" aria-label="工具"></div>
+        <button class="btn primary finish-btn" id="btn-finish">完成验收</button>
+      </footer>
+    </section>
+
+    <!-- 结算 -->
+    <section id="screen-result" class="screen">
+      <div class="result-card">
+        <p class="result-kicker" id="result-kicker">验收完成</p>
+        <div class="stars" id="result-stars" aria-label="星级"></div>
+        <div class="result-final"><span id="result-final">0</span><small> / 1000</small></div>
+        <div class="result-title" id="result-title">—</div>
+        <div class="compare">
+          <figure>
+            <canvas id="before-canvas" width="384" height="240"></canvas>
+            <figcaption>清洁前</figcaption>
+          </figure>
+          <figure>
+            <canvas id="after-canvas" width="384" height="240"></canvas>
+            <figcaption>清洁后</figcaption>
+          </figure>
+        </div>
+        <div class="breakdown">
+          <div class="row"><span class="k">任务分</span><b id="r-task">0</b><em id="r-task-note"></em></div>
+          <div class="row"><span class="k">满意度</span><b id="r-sat">0</b><em id="r-sat-note"></em></div>
+          <div class="row formula"><span class="k">最终得分</span><b id="r-formula">—</b></div>
+        </div>
+        <div class="result-actions">
+          <button class="btn primary" id="btn-again">再洗一块</button>
+          <button class="btn ghost" id="btn-result-list">返回任务列表</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

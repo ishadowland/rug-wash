@@ -2,54 +2,94 @@
 
 一款基于 **Three.js** 的 3D 解压小游戏：选一块脏地毯，按照真实的清洗步骤——**干吸除尘 → 预处理 → 刷洗 → 抽洗 → 吹干梳理 → 验收**——把它洗得干净又不损伤纤维。
 
-> 线上地址（上线后）：https://sanfine.art/weegames/
+**在线玩：** https://sanfine.art/weegames/
+
+![状态](https://img.shields.io/badge/status-live-brightgreen) ![tests](https://img.shields.io/badge/tests-45%20passed-brightgreen)
 
 ## 状态
 
 | 阶段 | 状态 |
 |---|---|
-| 产品需求 / 关卡 / 交互设计 | ✅ `docs/PRD.md` |
-| 视觉与音频方向 | ✅ `docs/ART.md` |
-| 核心实现 | 🚧 进行中 |
-| 自动化测试 | 🚧 进行中 |
-| 上线 sanfine.art/weegames/ | ⏳ 待部署 |
+| 产品需求 / 关卡 / 交互设计 | ✅ [`docs/PRD.md`](docs/PRD.md) |
+| 视觉与音频方向 | ✅ [`docs/ART.md`](docs/ART.md) |
+| 核心实现（模拟 / Three.js / 音效 / UI） | ✅ |
+| 自动化测试 | ✅ 单元测试 45/45；真实浏览器端到端冒烟通过 |
+| 上线 sanfine.art/weegames/ | ✅ 2026-12-20 上线，HTTP 200，三方 sha256 一致 |
 
-**进度与需求变更**：所有需求变更请在本仓库的 **Issues** 中提出；进度会在会话中同步，本仓库的 issue 会被定时关注。
+**进度与需求变更**：需求变更请在本仓库 **Issues** 提出（有模板）；仓库 issue 被每 30 分钟定时巡检，进度也会在交付会话中同步。
 
 ## 玩法一句话
 
 进入游戏 → 从任务列表选一块地毯（风格、脏污程度、建议时长各不相同）→ 用 5 件工具把它洗干净 → 验收得分：
 
-- **任务分**：按清除掉的污渍总量累计（0–1000）
-- **满意度**：由最终剩余污渍量、地毯损坏程度（纤维损伤 + 潮湿残留）计算（0–100）
+- **任务分**（0–1000）= 清除掉的污渍总量占比 × 1000
+- **满意度**（0–100）= 洁净度 × 完好度（剩余污渍、纤维损伤、潮湿残留）
 - **最终得分** = 60% 任务分 + 40% 满意度×10（0–1000）
 
-单局时长 5–10 分钟。详细规则见 [`docs/PRD.md`](docs/PRD.md)。
+单局 5–10 分钟。完整规则见 [`docs/PRD.md`](docs/PRD.md)。
+
+### 操作
+
+- 按住鼠标左键 / 手指在地毯上拖动使用当前工具
+- 数字键 `1`–`5` 或点底部工具栏切换工具：吸尘器 / 清洁喷雾 / 刷子 / 抽洗机 / 吹梳机
+- `空格` / `Esc` 暂停；`完成验收` 可随时提前结束（清洁率 < 50% 会二次确认）
+- 声音开关在右上角（默认开启，程序化 WebAudio，无音频文件）
 
 ## 本地开发
 
 ```bash
 npm install
-npm run dev        # 本地开发
-npm test           # 单元测试（vitest）
+npm run dev        # Vite 开发服务器
+npm test           # 单元测试（vitest，45 条）
 npm run build      # 构建到 dist/
+node scripts/balance.mjs 70   # 难度平衡模拟（蛇形自动玩家）
 ```
 
 ## 部署
 
-独立静态站，通过 sanfine.art nginx 的 `/etc/nginx/locations.d/` 挂载到 `/weegames/`：
+独立静态站，通过 sanfine.art nginx 的 `/etc/nginx/locations.d/weegames.conf` 挂载到 `/weegames/`，不参与艺术站 Astro 构建，不重启艺术站 Node：
 
 ```bash
-bash ops/deploy.sh --dry-run   # 预检
-bash ops/deploy.sh             # 发布并做线上自检
+npm run build
+bash ops/deploy.sh --dry-run   # 本地预检
+bash ops/deploy.sh             # 上传 /opt/weegames/ + nginx -t + reload + 线上 sha256 自检
 ```
+
+前置：本机 `~/.ssh/config` 有 `sanfine-prod-cf`（Cloudflare 命名隧道）。
 
 ## 目录
 
 ```
-docs/PRD.md          产品需求文档（特性分解 / 关卡 / 玩法 / UIUX）
+docs/PRD.md          产品需求文档（特性分解 / 关卡 / 玩法 / 计分 / UIUX / 验收）
 docs/ART.md          视觉、参考与音频设计
-src/                 游戏源码（sim 纯逻辑 / render 渲染 / audio 声音 / ui 界面）
-tests/               单元测试
-ops/                 部署脚本与 nginx 片段
+src/
+  main.js            入口：列表 / 游玩 / 结算 三屏状态机
+  style.css          全部样式（响应式，手机竖屏可用）
+  sim/               纯逻辑（无 three 依赖，可单测）
+    world.js         128×128 网格模拟 + 步骤判定（P 常量是全部数值）
+    levels.js        6 个关卡数据
+    dirt.js          关卡初始污渍生成（灰尘/茶渍/爪印/酒渍…）
+    tools.js         5 件工具元数据与半径
+    scoring.js       任务分 / 满意度 / 最终得分 / 星级
+    storage.js       localStorage 存档
+  render/
+    textures.js      6 种程序化地毯纹样 + 缩略图/前后对比
+    carpet.js        地毯 ShaderMaterial + 两张状态 DataTexture
+    scene.js         相机 / 灯光 / 木地板 / 道具 / 5 件工具 3D 模型
+    particles.js     轻量粒子系统（灰尘/水雾/气泡/污水/气流）
+  audio/audio.js     WebAudio 程序化音效 + 环境底噪 + 提示音
+tests/               vitest 单元测试（45 条）
+scripts/balance.mjs  难度平衡自动模拟
+ops/                 deploy.sh + weegames.conf（nginx 片段）
 ```
+
+## 设计参考
+
+纹样全部程序化生成；以下仅作设计研究（详见 [`docs/ART.md`](docs/ART.md)）：
+[IKEA 平织羊毛地毯](https://ikea.com/us/en/p/stockholm-rug-flatwoven-handmade-stripe-black-off-white-90103254)、
+[The Home Depot Shag](https://www.homedepot.com/b/Flooring-Rugs-Area-Rugs/Shag/N-5yc1vZcc7f)、
+[Google Arts & Culture · Azerbaijan Carpet Museum](https://artsandculture.google.com/partner/azerbaijan-carpet-museum)。
+
+## License
+
+MIT

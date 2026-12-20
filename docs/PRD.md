@@ -105,7 +105,7 @@
 | 2 | 预处理 | 清洁喷雾 | 有污渍的格子中 ≥ 70% 被喷到（sol ≥ 0.4） |
 | 3 | 刷洗去渍 | 刷子 | 顽固污渍总量下降 ≥ 55% |
 | 4 | 抽洗污水 | 抽洗机 | 泡沫 ≤ 初始峰值的 25% 且 悬浮脏水已抽走 |
-| 5 | 吹干梳理 | 吹梳机 | 平均湿度 ≤ 12% |
+| 5 | 吹干梳理 | 吹梳机 | 抽洗已完成 且 平均湿度 ≤ 12% |
 | 6 | 验收 | — | 点击「完成验收」或倒计时结束 |
 
 步骤顺序**不强制**，但步骤条会高亮“下一步建议”。已完成的步骤不会因为后续操作（例如再喷水）而回退，但会被标注需要重做。
@@ -114,7 +114,7 @@
 
 ## 4. 工具与玩法规则
 
-所有工具：按住左键/手指在地毯上移动即生效，作用区域为地毯平面上的**圆形或胶囊形**；半径、效率在 `src/sim/tools.js` 定义。
+所有工具：按住左键/手指在地毯上移动即生效，作用区域为地毯平面上的**圆形或胶囊形**；半径在 `src/sim/tools.js`、速率与阈值常量在 `src/sim/world.js` 的 `P` 中定义（改数值要同步跑 `scripts/balance.mjs` 与单测）。
 
 | 键 | 工具 | 作用 | 关键规则（真实感来源） |
 |---|---|---|---|
@@ -166,7 +166,7 @@
 纤维损伤度 I = min(1, F / 0.30)                          （平均损伤 0.30 记为 100% 损毁）
 潮湿残留度 M = clamp(W, 0, 1)
 损坏率    K = 0.65 × I + 0.35 × M
-满意度    S = round( 100 × clamp(1 − 0.60 × R − 0.40 × K, 0, 1) )
+满意度    S = round( 100 × clamp(1 − R, 0, 1) × clamp(1 − K, 0, 1) )   （洁净度 × 完好度）
 ```
 
 ### 5.3 最终得分（0–1000）
@@ -177,10 +177,16 @@
 
 权重：任务分 60%（洗掉了多少）+ 满意度 40%（还剩多少、伤没伤）。
 
-**星级**：最终 ≥ 900 ★★★；≥ 800 ★★；≥ 650 ★；其余无星（仍显示分数与评语）。
-**称号**（按饱和度）：海绵手 / 清洁达人 / 地毯护理师 / 洗毯宗师。
+**星级**：最终 ≥ 900 ★★★；≥ 780 ★★；≥ 600 ★；其余无星（仍显示分数与评语）。
+**称号**：最终 ≥ 950 洗毯宗师；≥ 850 地毯护理师；≥ 700 清洁达人；≥ 500 海绵新手；其余「再练练手」。
 
 **累计积分**：每局结束时把「任务分」累加到本地 `totalPoints`（同一个任务重复玩也累加）。
+
+> 已实现的收紧规则（`src/sim/world.js`，单测已覆盖）：
+> - 抽洗机只能把湿度抽到约 0.30 的"微潮"下限，彻底吹干必须用吹梳机（P.extractWetFloor）；
+> - 步骤 4（抽洗）还要求抽出的水量 ≥ 喷出水量的 25%，步骤 5（吹干）要求步骤 4 已完成后平均湿度 ≤ 12%；
+> - 悬浮污渍在湿度 < 1% 时会落回毯面重新变成顽固污渍（所以刷洗后要及时抽洗）。
+> - 详细常量见 `src/sim/world.js` 顶部 `P`；`scripts/balance.mjs` 可模拟"标准玩家"的每关用时（约 3–4.5 分钟，真人会更久，落在 5–10 分钟设计区间）。
 
 ---
 
@@ -274,11 +280,11 @@
 ## 7. 技术方案
 
 - **构建**：Vite 7 + 原生 ES Modules（无框架）；`base: '/weegames/'`。
-- **3D**：three.js（最新稳定版）。地毯 = PlaneGeometry(细分 160×160) + ShaderMaterial；状态贴图 = DataTexture（128×128 RGBA：R=dust, G=stain, B=wet, A=foam）每帧上传；另加 `loosen`/`damage` 进第二张纹理或用背包属性。
+- **3D**：three.js（当前 0.187）。地毯 = PlaneGeometry(细分 128×128) + ShaderMaterial；两张 DataTexture 128×128 RGBA：texA=(dust, stain, susp, wet)、texB=(foam, loosen, damage, fluff)，每帧上传。深色地毯（波斯/全屋）用浅色污渍调色板保证可读（`dirtPalette`）。
 - **模拟**：`src/sim/` 纯 JS，无 three 依赖（可单测）：`World`、`levels`、`scoring`。每帧按指针轨迹对网格做 capsule 采样。
 - **渲染**：`src/render/scene.js`（相机、灯光、地板、道具）、`carpet.js`（shader + 纹理生成）、`tools.js`（5 个程序化模型 + 指针）、`particles.js`、`textures.js`（Canvas 2D 生成 6 种风格纹理 + 缩略图）。
 - **音频**：`src/audio/audio.js`，WebAudio 节点图：噪声源（白/粉噪）+ 带通/低通 + 振荡器 + LFO + 包络；按工具与强度调参数。
-- **界面**：`src/ui/` 纯 DOM + CSS（`index.html` 内联布局）；状态机在 `src/main.js`。
+- **界面**：单个 `index.html` + `src/style.css` + DOM 操作（无框架）；三屏状态机与事件在 `src/main.js`。
 - **测试**：vitest 单元测试（sim / scoring / levels / 存档）；Playwright 或真实浏览器冒烟（加载、开局、操作、结算）；构建产物 `dist/`。
 - **部署**：`ops/deploy.sh` → 上传 `dist/` 到源站 `/opt/weegames/` + 放置 nginx 片段 `/etc/nginx/locations.d/weegames.conf` + `nginx -t` + reload + 线上 sha256 校验。
 
@@ -300,7 +306,6 @@ src/
     tools.js           工具 3D 模型与落点
     particles.js       粒子系统
   audio/audio.js       WebAudio 程序化音效
-  ui/                  DOM 组件（HUD、任务卡、结算）
 tests/                 vitest 单测
 ops/                   deploy.sh + weegames.conf
 docs/                  PRD.md + ART.md
@@ -338,8 +343,8 @@ docs/                  PRD.md + ART.md
 
 | 里程碑 | 内容 | 完成标志 |
 |---|---|---|
-| M0 | 仓库 + PRD + ART + issue 监控 | 本文件推送；cron 生效 |
-| M1 | 模拟内核 + 单元测试 | `npm test` 全绿 |
-| M2 | 3D 渲染 + 工具 + 音效 + 粒子可玩 | 本地浏览器能完整玩一关 |
-| M3 | 任务列表 / HUD / 结算页 + 存档 | 6 关可玩、有分数 |
-| M4 | 冒烟测试 + 部署上线 | 线上 URL 可玩，三方 sha 一致 |
+| M0 | 仓库 + PRD + ART + issue 监控 | ✅ 2026-12-20：仓库公开、cron（每 30 分钟，monitor 门控）生效 |
+| M1 | 模拟内核 + 单元测试 | ✅ 45 条单测全绿（sim / scoring / levels / storage / world） |
+| M2 | 3D 渲染 + 工具 + 音效 + 粒子可玩 | ✅ 浏览器实测：吸尘 / 喷 / 刷 / 抽洗 / 吹干全流程可用 |
+| M3 | 任务列表 / HUD / 结算页 + 存档 | ✅ 6 关可玩；结算页给出公式代入结果与最佳成绩 |
+| M4 | 冒烟测试 + 部署上线 | ✅ https://sanfine.art/weegames/ 上线；三方 sha256 一致；线上实测拖动吸尘生效 |

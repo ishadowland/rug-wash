@@ -1,0 +1,575 @@
+/**
+ * Three.js 场景：相机、灯光、木地板、道具（水桶/绿植/清洁剂瓶）、
+ * 5 件工具的 3D 模型、粒子发射、工具跟手与按压动画。
+ */
+import * as THREE from 'three';
+import { GRID } from '../sim/levels.js';
+import { createCarpet } from './carpet.js';
+import { Particles } from './particles.js';
+
+const N = GRID;
+
+function makeWoodCanvas() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#D9BB92';
+  ctx.fillRect(0, 0, 512, 512);
+  const rows = 8;
+  const rh = 512 / rows;
+  let s = 1234567;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * rh;
+    const base = 200 + rnd() * 28;
+    ctx.fillStyle = `rgb(${base + 12 | 0},${base - 10 | 0},${base - 46 | 0})`;
+    ctx.fillRect(0, y0, 512, rh);
+    // 木纹
+    for (let k = 0; k < 26; k++) {
+      ctx.strokeStyle = `rgba(120,84,48,${0.05 + rnd() * 0.12})`;
+      ctx.lineWidth = 1 + rnd() * 2;
+      const yy = y0 + rnd() * rh;
+      ctx.beginPath();
+      ctx.moveTo(0, yy);
+      ctx.bezierCurveTo(170, yy + (rnd() - 0.5) * 14, 340, yy + (rnd() - 0.5) * 14, 512, yy);
+      ctx.stroke();
+    }
+    // 板缝
+    ctx.fillStyle = 'rgba(86,58,32,0.5)';
+    ctx.fillRect(0, y0, 512, 2.5);
+    // 竖向接缝（错缝）
+    const seam = ((r * 173) % 512 + 60) % 512;
+    ctx.fillRect(seam, y0, 2.5, rh);
+  }
+  return c;
+}
+
+function std(color, opts = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.1, ...opts });
+}
+
+function buildToolModels() {
+  const models = {};
+  const root = new THREE.Group();
+
+  // ── 吸尘器 ──
+  {
+    const g = new THREE.Group();
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.055, 0.2), std(0x2e3a40, { metalness: 0.35, roughness: 0.45 }));
+    head.position.y = 0.07;
+    head.castShadow = true;
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.03, 0.035), std(0x1c2429, { metalness: 0.4 }));
+    lip.position.set(0, 0.045, 0.1);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.012, 0.05), std(0xd9cfba, { roughness: 0.8 }));
+    strip.position.set(0, 0.1, 0.045);
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.105, 0.07, 18), std(0x4a5d65, { metalness: 0.4 }));
+    dome.position.set(0, 0.13, 0);
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.13, -0.02),
+      new THREE.Vector3(0.02, 0.38, -0.12),
+      new THREE.Vector3(0.12, 0.64, -0.28),
+      new THREE.Vector3(0.22, 0.86, -0.42),
+      new THREE.Vector3(0.26, 1.02, -0.52),
+    ]);
+    const pipe = new THREE.Mesh(new THREE.TubeGeometry(curve, 26, 0.024, 8), std(0x5b6b73, { metalness: 0.5, roughness: 0.4 }));
+    pipe.castShadow = true;
+    g.add(head, lip, strip, dome, pipe);
+    models.vacuum = g;
+  }
+
+  // ── 清洁喷雾 ──
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.08, 0.28, 20), std(0xe7e0ce, { roughness: 0.5 }));
+    body.position.y = 0.18;
+    body.castShadow = true;
+    const label = new THREE.Mesh(new THREE.CylinderGeometry(0.077, 0.079, 0.09, 20), std(0xc96f4a, { roughness: 0.65 }));
+    label.position.y = 0.17;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.052, 0.06, 14), std(0x3b2f2a));
+    collar.position.y = 0.35;
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.036, 0.14), std(0xd8d2c2));
+    neck.position.set(0, 0.375, 0.055);
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.022, 0.11, 10), std(0x3f5b4a, { metalness: 0.3 }));
+    nozzle.rotation.x = Math.PI / 2.25;
+    nozzle.position.set(0, 0.352, 0.135);
+    const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.06, 0.028), std(0xe9e3d5));
+    trigger.position.set(0, 0.315, 0.105);
+    g.add(body, label, collar, neck, nozzle, trigger);
+    models.spray = g;
+  }
+
+  // ── 刷子 ──
+  {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.065, 0.22), std(0xa9764a, { roughness: 0.75 }));
+    base.position.y = 0.125;
+    base.castShadow = true;
+    const topTrim = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.02, 0.24), std(0x8a5e38, { roughness: 0.8 }));
+    topTrim.position.y = 0.155;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.022, 8, 20, Math.PI), std(0xc79260, { roughness: 0.65 }));
+    handle.position.set(0, 0.16, 0);
+    handle.castShadow = true;
+    g.add(base, topTrim, handle);
+    // 刷毛
+    const bristleGeo = new THREE.CylinderGeometry(0.011, 0.009, 0.095, 6);
+    const bristleMat = std(0x7c5e3c, { roughness: 0.95 });
+    const cols = 9;
+    const rows = 4;
+    const inst = new THREE.InstancedMesh(bristleGeo, bristleMat, cols * rows);
+    const m4 = new THREE.Matrix4();
+    let k = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        m4.makeTranslation(-0.18 + (c * 0.36) / (cols - 1), 0.045, -0.075 + (r * 0.15) / (rows - 1));
+        inst.setMatrixAt(k++, m4);
+      }
+    }
+    inst.castShadow = false;
+    g.add(inst);
+    models.brush = g;
+  }
+
+  // ── 抽洗机 ──
+  {
+    const g = new THREE.Group();
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.06, 0.16),
+      std(0x34526b, { roughness: 0.35, metalness: 0.35, transparent: true, opacity: 0.92 })
+    );
+    head.position.y = 0.09;
+    head.castShadow = true;
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.035), std(0x9fd0e6, { roughness: 0.15, transparent: true, opacity: 0.85 }));
+    glass.position.set(0, 0.105, 0.065);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.018, 0.04), std(0x22313d, { metalness: 0.5 }));
+    blade.position.set(0, 0.055, -0.085);
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.12, 0),
+      new THREE.Vector3(0.04, 0.32, -0.13),
+      new THREE.Vector3(0.22, 0.62, -0.3),
+      new THREE.Vector3(0.46, 0.85, -0.46),
+      new THREE.Vector3(0.62, 0.98, -0.56),
+    ]);
+    const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.028, 8), std(0x2a3d4d, { metalness: 0.3, roughness: 0.5 }));
+    hose.castShadow = true;
+    g.add(head, glass, blade, hose);
+    models.extract = g;
+  }
+
+  // ── 吹梳机 ──
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.34, 20), std(0xebe4d6, { roughness: 0.45 }));
+    body.rotation.z = Math.PI / 2;
+    body.position.y = 0.25;
+    body.castShadow = true;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.084, 0.09, 20), std(0x3f5b4a, { roughness: 0.6 }));
+    band.rotation.z = Math.PI / 2;
+    band.position.y = 0.25;
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.09, 0.15, 18), std(0xb9b3a3, { roughness: 0.5, metalness: 0.25 }));
+    nozzle.position.set(0, 0.135, 0);
+    const comb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 0.16), std(0x3f5b4a, { roughness: 0.6 }));
+    comb.position.set(0, 0.05, 0);
+    const teethGeo = new THREE.BoxGeometry(0.018, 0.07, 0.018);
+    const teethMat = std(0xd8d2c2, { roughness: 0.55 });
+    const teeth = new THREE.InstancedMesh(teethGeo, teethMat, 10);
+    const m4 = new THREE.Matrix4();
+    for (let i = 0; i < 10; i++) {
+      m4.makeTranslation(-0.18 + i * 0.04, 0.02, 0);
+      teeth.setMatrixAt(i, m4);
+    }
+    g.add(body, band, nozzle, comb, teeth);
+    models.dryer = g;
+  }
+
+  for (const key of Object.keys(models)) {
+    models[key].visible = false;
+    root.add(models[key]);
+  }
+  return { root, models };
+}
+
+function buildProps(level) {
+  const { w, h } = level.size;
+  const group = new THREE.Group();
+
+  // 水桶
+  const bucket = new THREE.Group();
+  const bucketMat = std(0x5e7a84, { metalness: 0.35, roughness: 0.5, side: THREE.DoubleSide });
+  const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.16, 0.26, 24, 1, true), bucketMat);
+  shell.position.y = 0.13;
+  shell.castShadow = true;
+  const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.015, 24), std(0x4a636c, { metalness: 0.3 }));
+  bottom.position.y = 0.008;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.012, 8, 28), std(0x7d9aa5, { metalness: 0.5, roughness: 0.35 }));
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.26;
+  const waterMat = std(0x5c7f9a, { roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.9 });
+  const water = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.145, 0.22, 20), waterMat);
+  water.position.y = 0.01;
+  water.scale.y = 0.02;
+  bucket.add(shell, bottom, rim, water);
+  bucket.position.set(-w / 2 - 0.17, 0, -h / 2 + 0.08);
+  bucket.rotation.y = 0.4;
+  group.add(bucket);
+
+  // 绿植
+  const plant = new THREE.Group();
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.085, 0.2, 16), std(0xc96f4a, { roughness: 0.7 }));
+  pot.position.y = 0.1;
+  pot.castShadow = true;
+  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.015, 16), std(0x4a3728, { roughness: 0.95 }));
+  soil.position.y = 0.195;
+  plant.add(pot, soil);
+  const leafMat = std(0x3f5b4a, { roughness: 0.75 });
+  for (let i = 0; i < 6; i++) {
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), leafMat);
+    const a = (i / 6) * Math.PI * 2;
+    leaf.scale.set(0.5, 1.55, 0.35);
+    leaf.position.set(Math.cos(a) * 0.07, 0.3 + (i % 2) * 0.07, Math.sin(a) * 0.07);
+    leaf.rotation.set(Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55);
+    leaf.castShadow = true;
+    plant.add(leaf);
+  }
+  plant.position.set(w / 2 + 0.14, 0, -h / 2 + 0.04);
+  group.add(plant);
+
+  // 清洁剂瓶（道具）
+  const bottle = new THREE.Group();
+  const bBody = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.19, 14), std(0xf2ecdd, { roughness: 0.4 }));
+  bBody.position.y = 0.095;
+  bBody.castShadow = true;
+  const bCap = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.05, 14), std(0x3f5b4a));
+  bCap.position.y = 0.215;
+  const bBand = new THREE.Mesh(new THREE.CylinderGeometry(0.057, 0.058, 0.055, 14), std(0xe8b54d, { roughness: 0.6 }));
+  bBand.position.y = 0.09;
+  bottle.add(bBody, bCap, bBand);
+  bottle.position.set(w / 2 + 0.09, 0, h / 2 - 0.08);
+  group.add(bottle);
+
+  return { group, water };
+}
+
+export function createGameScene(container, level) {
+  const canvasHost = container;
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.02;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  canvasHost.appendChild(renderer.domElement);
+  renderer.domElement.setAttribute('aria-label', '地毯清洁场景');
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#E7DBC8');
+
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 60);
+  const camDir = new THREE.Vector3(0, 0.9, 0.52).normalize();
+
+  const hemi = new THREE.HemisphereLight('#fff3df', '#7d6852', 0.95);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight('#ffe7c2', 1.9);
+  sun.position.set(-2.4, 4.4, 2.0);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = -3.2;
+  sun.shadow.camera.right = 3.2;
+  sun.shadow.camera.top = 3.2;
+  sun.shadow.camera.bottom = -3.2;
+  sun.shadow.camera.near = 0.5;
+  sun.shadow.camera.far = 12;
+  sun.shadow.bias = -0.0008;
+  scene.add(sun);
+
+  // 木地板
+  const woodTex = new THREE.CanvasTexture(makeWoodCanvas());
+  woodTex.colorSpace = THREE.SRGBColorSpace;
+  woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
+  woodTex.repeat.set(2.4, 2.4);
+  woodTex.anisotropy = 4;
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(18, 18),
+    new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.86, metalness: 0.0 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  // 地毯
+  const carpet = createCarpet(level);
+  scene.add(carpet.mesh);
+
+  // 道具
+  const props = buildProps(level);
+  scene.add(props.group);
+
+  // 粒子
+  const particles = new Particles(900);
+  scene.add(particles.points);
+
+  // 工具
+  const tools = buildToolModels();
+  scene.add(tools.root);
+
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const planeY = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.02);
+  const hit = new THREE.Vector3();
+
+  const state = {
+    toolId: 'vacuum',
+    toolX: 0,
+    toolZ: 0,
+    inited: false,
+    down: false,
+    bob: 0,
+    spawnAcc: { dust: 0, mist: 0, bubble: 0, drop: 0, air: 0 },
+    reduced: false,
+  };
+  const { w, h } = level.size;
+
+  function setTool(id) {
+    state.toolId = id;
+    for (const key of Object.keys(tools.models)) {
+      tools.models[key].visible = key === id;
+    }
+  }
+
+  function resize() {
+    const cw = container.clientWidth || 1;
+    const ch = container.clientHeight || 1;
+    renderer.setSize(cw, ch, false);
+    camera.aspect = cw / ch;
+    camera.updateProjectionMatrix();
+    fitCamera();
+  }
+
+  function fitCamera() {
+    const corners = [
+      [-w / 2, -h / 2],
+      [w / 2, -h / 2],
+      [-w / 2, h / 2],
+      [w / 2, h / 2],
+    ];
+    const v = new THREE.Vector3();
+    let d = 4;
+    for (let it = 0; it < 7; it++) {
+      camera.position.copy(camDir).multiplyScalar(d);
+      camera.lookAt(0, 0, -0.02);
+      camera.updateMatrixWorld();
+      let m = 0;
+      for (const [x, z] of corners) {
+        v.set(x, 0.02, z).project(camera);
+        m = Math.max(m, Math.abs(v.x), Math.abs(v.y));
+      }
+      if (m < 0.001) break;
+      d = (d * m) / 0.73;
+    }
+    camera.position.copy(camDir).multiplyScalar(d);
+    camera.lookAt(0, 0, -0.02);
+    camera.updateMatrixWorld();
+  }
+
+  function screenToCarpet(clientX, clientY) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    if (!raycaster.ray.intersectPlane(planeY, hit)) return null;
+    return { x: hit.x, z: hit.z };
+  }
+
+  setTool(state.toolId);
+  resize();
+
+  const spawnAcc = state.spawnAcc;
+
+  function emit(dt, px, py, pz, speed) {
+    const tool = state.toolId;
+    const down = state.down;
+    if (!down) return;
+    const reduceK = state.reduced ? 0.5 : 1;
+    if (tool === 'vacuum') {
+      spawnAcc.dust += dt * 64 * reduceK;
+      while (spawnAcc.dust >= 1) {
+        spawnAcc.dust--;
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.06 + Math.random() * 0.22;
+        const x = px + Math.cos(a) * r;
+        const z = pz + Math.sin(a) * r * 0.6;
+        particles.spawn({
+          x,
+          y: 0.02 + Math.random() * 0.04,
+          z,
+          vx: (px - x) * 3.2 + (Math.random() - 0.5) * 0.15,
+          vy: 0.35 + Math.random() * 0.4,
+          vz: (pz - z) * 3.2 + (Math.random() - 0.5) * 0.15,
+          life: 0.36 + Math.random() * 0.2,
+          size: 0.02 + Math.random() * 0.024,
+          color: [0.62, 0.54, 0.4],
+          alpha: 0.85,
+          gravity: -0.3,
+          drag: 2.4,
+        });
+      }
+    } else if (tool === 'spray') {
+      spawnAcc.mist += dt * 110 * reduceK;
+      while (spawnAcc.mist >= 1) {
+        spawnAcc.mist--;
+        const a = (Math.random() - 0.5) * 1.3;
+        particles.spawn({
+          x: px + Math.sin(a) * 0.12 + (Math.random() - 0.5) * 0.05,
+          y: 0.25 + Math.random() * 0.06,
+          z: pz + 0.1 + Math.cos(a) * 0.06,
+          vx: Math.sin(a) * 0.55,
+          vy: -0.25 - Math.random() * 0.35,
+          vz: Math.cos(a) * 0.45 + 0.1,
+          life: 0.42 + Math.random() * 0.25,
+          size: 0.02 + Math.random() * 0.02,
+          grow: 0.07,
+          color: [0.78, 0.9, 1],
+          alpha: 0.5,
+          gravity: -0.25,
+          drag: 2.6,
+        });
+      }
+    } else if (tool === 'brush') {
+      const rate = 26 + Math.min(60, speed * 30);
+      spawnAcc.bubble += dt * rate * reduceK;
+      while (spawnAcc.bubble >= 1) {
+        spawnAcc.bubble--;
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * 0.22;
+        particles.spawn({
+          x: px + Math.cos(a) * r,
+          y: 0.02 + Math.random() * 0.03,
+          z: pz + Math.sin(a) * r * 0.65,
+          vx: Math.cos(a) * 0.22 + (Math.random() - 0.5) * 0.2,
+          vy: 0.18 + Math.random() * 0.28,
+          vz: Math.sin(a) * 0.22,
+          life: 0.55 + Math.random() * 0.5,
+          size: 0.022 + Math.random() * 0.026,
+          grow: 0.02,
+          color: [1, 1, 1],
+          alpha: 0.8,
+          gravity: 0.28,
+          drag: 2.2,
+        });
+      }
+    } else if (tool === 'extract') {
+      spawnAcc.drop += dt * 60 * reduceK;
+      while (spawnAcc.drop >= 1) {
+        spawnAcc.drop--;
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.05 + Math.random() * 0.2;
+        const x = px + Math.cos(a) * r;
+        const z = pz + Math.sin(a) * r * 0.6;
+        particles.spawn({
+          x,
+          y: 0.02 + Math.random() * 0.03,
+          z,
+          vx: (px - x) * 4.2,
+          vy: 0.3 + Math.random() * 0.3,
+          vz: (pz - z) * 4.2,
+          life: 0.32 + Math.random() * 0.15,
+          size: 0.016 + Math.random() * 0.016,
+          color: [0.27, 0.19, 0.11],
+          alpha: 0.85,
+          gravity: -0.25,
+          drag: 2.8,
+        });
+      }
+    } else if (tool === 'dryer') {
+      spawnAcc.air += dt * 44 * reduceK;
+      while (spawnAcc.air >= 1) {
+        spawnAcc.air--;
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * 0.18;
+        particles.spawn({
+          x: px + Math.cos(a) * r,
+          y: 0.03 + Math.random() * 0.02,
+          z: pz + Math.sin(a) * r * 0.6,
+          vx: Math.cos(a) * (0.6 + Math.random() * 0.5),
+          vy: 0.25 + Math.random() * 0.15,
+          vz: Math.sin(a) * 0.35,
+          life: 0.4 + Math.random() * 0.25,
+          size: 0.03 + Math.random() * 0.03,
+          color: [0.86, 0.93, 1],
+          alpha: 0.34,
+          gravity: 0.35,
+          drag: 1.6,
+          flicker: true,
+          floor: false,
+        });
+      }
+    }
+  }
+
+  function frame(dt, world, st) {
+    // st: { pointer: {x,z}|null, down, speed, time }
+    if (!state.inited && st.pointer) {
+      state.toolX = st.pointer.x;
+      state.toolZ = st.pointer.z;
+      state.inited = true;
+    }
+    if (st.pointer) {
+      const k = 1 - Math.exp(-dt * 22);
+      state.toolX += (st.pointer.x - state.toolX) * k;
+      state.toolZ += (st.pointer.z - state.toolZ) * k;
+    }
+    state.down = !!st.down;
+    state.bob += dt * 2.1;
+
+    const model = tools.models[state.toolId];
+    if (model) {
+      const hover = state.down ? 0.0 : 0.13;
+      model.position.set(state.toolX, hover + Math.sin(state.bob) * 0.008 + (state.down ? 0 : 0.0), state.toolZ);
+      const sp = Math.min(1, (st.speed || 0) / 2.2);
+      const targetTiltX = state.down ? 0.05 + sp * 0.05 : -0.04;
+      const targetTiltZ = state.down ? -sp * 0.08 : 0.03;
+      model.rotation.x += (targetTiltX - model.rotation.x) * Math.min(1, dt * 10);
+      model.rotation.z += (targetTiltZ - model.rotation.z) * Math.min(1, dt * 10);
+    }
+
+    if (state.down) emit(dt, state.toolX, 0.02, state.toolZ, st.speed || 0);
+    particles.update(dt);
+
+    // 地毯纹理 + 工具凹陷
+    carpet.update(world);
+    carpet.setTime(st.time || 0);
+    const localY = -state.toolZ;
+    carpet.setBrush(state.toolX, localY, state.down ? 1 : 0);
+
+    // 水桶水位（抽出来的脏水）
+    const fill = Math.min(1, world.waterExtracted / (N * N * 0.28));
+    props.water.scale.y = Math.max(0.02, fill);
+    props.water.position.y = 0.02 + 0.105 * fill;
+    props.water.material.color.setRGB(0.36 - 0.1 * fill, 0.5 - 0.21 * fill, 0.6 - 0.28 * fill);
+
+    renderer.render(scene, camera);
+  }
+
+  function dispose() {
+    renderer.domElement.remove();
+    carpet.dispose();
+    particles.dispose();
+    floor.geometry.dispose();
+    floor.material.dispose();
+    woodTex.dispose();
+    props.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+        else o.material.dispose();
+      }
+    });
+    renderer.dispose();
+  }
+
+  return { frame, resize, screenToCarpet, setTool, dispose, renderer, camera, scene, state };
+}

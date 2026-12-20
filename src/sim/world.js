@@ -1,0 +1,360 @@
+/**
+ * 污渍/水的网格模拟（纯逻辑，无 three 依赖，可单测）。
+ *
+ * 每个格子 0..1 的状态：
+ *   dust   干灰尘（吸尘器在干燥时可吸；被刷子打湿后可搅成悬浮污渍）
+ *   stain  顽固污渍（要先被清洁液泡软 loosen，再刷成悬浮污渍）
+ *   susp   悬浮污渍（在泡沫/水里，抽洗机抽走；干了会重新落回毯面变成 stain）
+ *   wet    湿度
+ *   foam   泡沫
+ *   sol    清洁液
+ *   loosen 污渍软化度
+ *   damage 纤维损伤
+ *   fluff  绒毛蓬松度（纯视觉，不进分数）
+ */
+import { GRID } from './levels.js';
+import { buildDirt } from './dirt.js';
+import { toolRadius } from './tools.js';
+
+const N = GRID;
+const CELLS = N * N;
+
+/** 可调参数（改完跑 `npm test` 与 scripts/balance.mjs 看难度） */
+export const P = {
+  vacuumRate: 3.4, // 吸尘速率（1/s）
+  sprayWet: 2.4,
+  spraySol: 1.8,
+  brushLift: 3.0, // 顽固污渍 → 悬浮
+  brushDust: 1.6, // 干灰 → 悬浮
+  brushFoam: 0.55,
+  brushDamageDry: 0.09, // 干刷损伤
+  brushDamageOver: 0.05, // 干净了还刷
+  brushFluff: 0.18,
+  extractSusp: 3.0,
+  extractStain: 0.45,
+  extractFoam: 2.8,
+  extractWet: 1.1,
+  extractWetFloor: 0.3, // 抽洗后留下的"潮湿"下限，彻底干要靠吹梳机
+  dryWet: 1.2,
+  dryFluff: 0.7,
+  evap: 0.0008, // 自然蒸发（很慢，否则一局没结束就干透回落了）
+  foamDecay: 0.02,
+  loosenRate: 0.6,
+  // 步骤判定阈值
+  step1VacuumFrac: 0.88,
+  step2SolCoverage: 0.7,
+  step2SolLevel: 0.35,
+  step3StainRemain: 0.45,
+  step4SuspFrac: 0.015,
+  step4FoamAvg: 0.03,
+  step4ExtractFrac: 0.25,
+  step5WetAvg: 0.12,
+};
+
+export const STEP_DEFS = [
+  { id: 'vacuum', label: '干吸除尘', tool: 'vacuum' },
+  { id: 'spray', label: '预处理', tool: 'spray' },
+  { id: 'brush', label: '刷洗去渍', tool: 'brush' },
+  { id: 'extract', label: '抽洗污水', tool: 'extract' },
+  { id: 'dry', label: '吹干梳理', tool: 'dryer' },
+  { id: 'done', label: '验收', tool: null },
+];
+
+export class World {
+  constructor(level) {
+    this.level = level;
+    this.reset();
+  }
+
+  reset() {
+    this.dust = new Float32Array(CELLS);
+    this.stain = new Float32Array(CELLS);
+    this.susp = new Float32Array(CELLS);
+    this.wet = new Float32Array(CELLS);
+    this.foam = new Float32Array(CELLS);
+    this.sol = new Float32Array(CELLS);
+    this.loosen = new Float32Array(CELLS);
+    this.damage = new Float32Array(CELLS);
+    this.fluff = new Float32Array(CELLS).fill(0.78);
+
+    const { dust, stain } = buildDirt(this.level);
+    this.dust.set(dust);
+    this.stain.set(stain);
+    this.dust0 = dust.slice();
+    this.stain0 = stain.slice();
+
+    this.dust0Total = sum(this.dust);
+    this.stain0Total = sum(this.stain);
+    this.D0 = this.dust0Total + this.stain0Total;
+
+    this.vacuumed = 0; // 累计吸走的干灰
+    this.waterAdded = 0; // 累计喷出的水（格）
+    this.waterExtracted = 0; // 累计抽走的水（格）
+    this.extractedDirt = 0;
+    this.brushAgitation = 1;
+    this.time = 0;
+    this.stepDone = [false, false, false, false, false];
+    this.events = [];
+    this._evtCooldown = {};
+    this._stepAccum = 0;
+    this._s = null;
+    this.refreshStats();
+  }
+
+  /** 供外部查询的汇总统计（全量重算，16k 格，开销可忽略） */
+  getStats() {
+    let dust = 0;
+    let stain = 0;
+    let susp = 0;
+    let wet = 0;
+    let foam = 0;
+    let damage = 0;
+    let fluff = 0;
+    for (let i = 0; i < CELLS; i++) {
+      dust += this.dust[i];
+      stain += this.stain[i];
+      susp += this.susp[i];
+      wet += this.wet[i];
+      foam += this.foam[i];
+      damage += this.damage[i];
+      fluff += this.fluff[i];
+    }
+    return {
+      dust,
+      stain,
+      susp,
+      D: dust + stain + susp,
+      cleanRatio: this.D0 > 0 ? clamp(1 - (dust + stain + susp) / this.D0, 0, 1) : 0,
+      wetAvg: wet / CELLS,
+      foamAvg: foam / CELLS,
+      damageAvg: damage / CELLS,
+      fluffAvg: fluff / CELLS,
+    };
+  }
+
+  refreshStats() {
+    const s = this.getStats();
+    this._s = s;
+    this._stepAccum = 0;
+    this._checkSteps();
+    return s;
+  }
+
+  _checkSteps() {
+    const s = this._s || this.getStats();
+    const done = this.stepDone;
+    if (!done[0] && this.dust0Total > 0 && this.vacuumed >= P.step1VacuumFrac * this.dust0Total) {
+      done[0] = true;
+    }
+    if (!done[1] && this.stain0Total > 0) {
+      let tot = 0;
+      let cov = 0;
+      for (let i = 0; i < CELLS; i++) {
+        if (this.stain0[i] > 0.08) {
+          tot++;
+          if (this.sol[i] >= P.step2SolLevel) cov++;
+        }
+      }
+      if (tot > 0 && cov / tot >= P.step2SolCoverage) done[1] = true;
+    }
+    if (!done[2] && this.stain0Total > 0 && s.stain <= P.step3StainRemain * this.stain0Total) {
+      done[2] = true;
+    }
+    if (!done[3]) {
+      if (
+        s.susp <= P.step4SuspFrac * this.D0 &&
+        s.foamAvg <= P.step4FoamAvg &&
+        this.waterExtracted > 0 &&
+        this.waterExtracted >= P.step4ExtractFrac * this.waterAdded
+      ) {
+        done[3] = true;
+      }
+    }
+    if (!done[4] && done[3] && s.wetAvg <= P.step5WetAvg) {
+      done[4] = true;
+    }
+  }
+
+  /** 下一步建议的步骤索引（0..5，5 表示验收） */
+  currentStep() {
+    for (let i = 0; i < 5; i++) if (!this.stepDone[i]) return i;
+    return 5;
+  }
+
+  warn(kind) {
+    const last = this._evtCooldown[kind] ?? -99;
+    if (this.time - last < 2.5) return;
+    this._evtCooldown[kind] = this.time;
+    this.events.push(kind);
+  }
+
+  drainEvents() {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  /**
+   * 应用工具：从 (x0,y0) 划到 (x1,y1)（网格坐标，连续值）。
+   * opts.speed 为指针速度（格/秒），用于刷洗力度。
+   */
+  applyTool(toolId, x0, y0, x1, y1, dt, opts = {}) {
+    if (!(dt > 0)) return;
+    const R = toolRadius(toolId);
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.min(24, Math.ceil(dist / Math.max(1, R * 0.5))));
+    const dtp = dt / steps;
+    const speed = opts.speed ?? 0;
+    const agi = toolId === 'brush' ? Math.max(0.3, Math.min(1.8, 0.3 + speed / 110)) : 1;
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      this._stamp(toolId, x0 + dx * t, y0 + dy * t, dtp, agi, R);
+    }
+  }
+
+  _stamp(toolId, cx, cy, dt, agi, R) {
+    const x0 = Math.max(0, Math.floor(cx - R));
+    const x1 = Math.min(N - 1, Math.ceil(cx + R));
+    const y0 = Math.max(0, Math.floor(cy - R));
+    const y1 = Math.min(N - 1, Math.ceil(cy + R));
+    const r2 = R * R;
+    for (let y = y0; y <= y1; y++) {
+      const dy = y + 0.5 - cy;
+      for (let x = x0; x <= x1; x++) {
+        const dx = x + 0.5 - cx;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > r2) continue;
+        const t = Math.sqrt(d2) / R;
+        const w = 1 - t * t * t;
+        this._applyCell(toolId, y * N + x, w, dt, agi);
+      }
+    }
+  }
+
+  _applyCell(toolId, i, w, dt, agi) {
+    switch (toolId) {
+      case 'vacuum': {
+        const wet = this.wet[i];
+        if (wet < 0.15) {
+          if (this.dust[i] > 0) {
+            const take = Math.min(this.dust[i], P.vacuumRate * w * dt);
+            this.dust[i] -= take;
+            this.vacuumed += take;
+          }
+        } else if (this.dust[i] > 0.03) {
+          this.warn('wet-vacuum');
+        }
+        break;
+      }
+      case 'spray': {
+        const before = this.wet[i];
+        const add = Math.min(1 - before, P.sprayWet * w * dt);
+        if (add > 0) {
+          this.wet[i] = before + add;
+          this.waterAdded += add;
+        }
+        this.sol[i] = Math.min(1, this.sol[i] + P.spraySol * w * dt);
+        if (before < 0.06 && this.dust[i] > 0.06 && add > 0) this.warn('dust-wet');
+        break;
+      }
+      case 'brush': {
+        const wet = this.wet[i];
+        if (wet < 0.08) {
+          if (this.dust[i] + this.stain[i] > 0.02) {
+            this.damage[i] = Math.min(1, this.damage[i] + P.brushDamageDry * w * agi * dt);
+            this.warn('dry-brush');
+          }
+          break;
+        }
+        const e = Math.min(1, wet * 1.6) * (0.3 + 0.7 * this.loosen[i]);
+        if (this.stain[i] > 0) {
+          const lift = Math.min(this.stain[i], this.stain[i] * P.brushLift * e * agi * w * dt);
+          this.stain[i] -= lift;
+          this.susp[i] += lift;
+        }
+        if (this.dust[i] > 0) {
+          const lift = Math.min(this.dust[i], this.dust[i] * P.brushDust * Math.min(1, wet * 1.4) * agi * w * dt);
+          this.dust[i] -= lift;
+          this.susp[i] += lift;
+        }
+        this.foam[i] = Math.min(1, this.foam[i] + wet * P.brushFoam * agi * w * dt);
+        const dirt = this.dust[i] + this.stain[i] + this.susp[i];
+        if (dirt < 0.02) {
+          this.damage[i] = Math.min(1, this.damage[i] + P.brushDamageOver * w * agi * dt);
+          this.warn('over-scrub');
+        }
+        this.fluff[i] = Math.max(0, this.fluff[i] - P.brushFluff * w * dt);
+        break;
+      }
+      case 'extract': {
+        const wet = this.wet[i];
+        if (wet > 0.03) {
+          if (this.susp[i] > 0) {
+            const take = this.susp[i] * Math.min(1, P.extractSusp * w * dt);
+            this.susp[i] -= take;
+            this.extractedDirt += take;
+          }
+          if (this.stain[i] > 0 && this.loosen[i] > 0.05) {
+            const take = this.stain[i] * Math.min(1, P.extractStain * this.loosen[i] * w * dt);
+            this.stain[i] -= take;
+            this.extractedDirt += take;
+          }
+          this.foam[i] = Math.max(0, this.foam[i] - P.extractFoam * w * dt);
+          // 抽洗机能把水抽到"微潮"（0.3 左右），再干就得靠吹梳机
+          const takeWet = Math.min(Math.max(0, this.wet[i] - P.extractWetFloor), P.extractWet * w * dt);
+          this.wet[i] -= takeWet;
+          this.waterExtracted += takeWet;
+        }
+        break;
+      }
+      case 'dryer': {
+        const takeWet = Math.min(this.wet[i], P.dryWet * w * dt);
+        this.wet[i] -= takeWet;
+        this.fluff[i] = Math.min(1, this.fluff[i] + P.dryFluff * w * dt);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /** 每帧推进（蒸发、软化、泡沫消退、悬浮物回落、步骤判定） */
+  update(dt) {
+    this.time += dt;
+    for (let i = 0; i < CELLS; i++) {
+      if (this.stain[i] > 0.002) {
+        const w = this.wet[i];
+        if (w > 0.03 && this.sol[i] > 0.02) {
+          const rate = P.loosenRate * (0.35 + 0.65 * this.sol[i]);
+          this.loosen[i] = Math.min(1, this.loosen[i] + rate * dt * (0.35 + 0.65 * (1 - this.loosen[i])));
+        } else if (w <= 0.01) {
+          this.loosen[i] = Math.max(0, this.loosen[i] - 0.08 * dt);
+        }
+      }
+      if (this.wet[i] > 0) this.wet[i] = Math.max(0, this.wet[i] - P.evap * dt);
+      if (this.foam[i] > 0) this.foam[i] = Math.max(0, this.foam[i] - P.foamDecay * dt);
+      if (this.susp[i] > 0.0001 && this.wet[i] < 0.01) {
+        this.stain[i] = Math.min(1, this.stain[i] + this.susp[i]);
+        this.susp[i] = 0;
+      }
+    }
+    this._stepAccum += dt;
+    if (this._stepAccum >= 0.15) {
+      this.refreshStats();
+    }
+  }
+}
+
+function sum(a) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) {
+    s += a[i];
+  }
+  return s;
+}
+
+function clamp(v, a, b) {
+  return Math.max(a, Math.min(b, v));
+}
