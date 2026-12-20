@@ -143,8 +143,11 @@ export class World {
   _checkSteps() {
     const s = this._s || this.getStats();
     const done = this.stepDone;
-    if (!done[0] && this.dust0Total > 0 && this.vacuumed >= P.step1VacuumFrac * this.dust0Total) {
-      done[0] = true;
+    if (!done[0] && this.dust0Total > 0) {
+      // 吸干净了（吸尘器累计，或干灰已被刷洗/抽走）——避免先喷水/先刷导致永远卡在第 1 步
+      if (this.vacuumed >= P.step1VacuumFrac * this.dust0Total || s.dust <= (1 - P.step1VacuumFrac) * this.dust0Total) {
+        done[0] = true;
+      }
     }
     if (!done[1] && this.stain0Total > 0) {
       let tot = 0;
@@ -161,12 +164,7 @@ export class World {
       done[2] = true;
     }
     if (!done[3]) {
-      if (
-        s.susp <= P.step4SuspFrac * this.D0 &&
-        s.foamAvg <= P.step4FoamAvg &&
-        this.waterExtracted > 0 &&
-        this.waterExtracted >= P.step4ExtractFrac * this.waterAdded
-      ) {
+      if (s.susp <= P.step4SuspFrac * this.D0 && s.foamAvg <= P.step4FoamAvg && this.waterExtracted > 0) {
         done[3] = true;
       }
     }
@@ -290,7 +288,7 @@ export class World {
       }
       case 'extract': {
         const wet = this.wet[i];
-        if (wet > 0.03) {
+        if (wet > 0.02) {
           if (this.susp[i] > 0) {
             const take = this.susp[i] * Math.min(1, P.extractSusp * w * dt);
             this.susp[i] -= take;
@@ -335,9 +333,15 @@ export class World {
       }
       if (this.wet[i] > 0) this.wet[i] = Math.max(0, this.wet[i] - P.evap * dt);
       if (this.foam[i] > 0) this.foam[i] = Math.max(0, this.foam[i] - P.foamDecay * dt);
-      if (this.susp[i] > 0.0001 && this.wet[i] < 0.01) {
-        this.stain[i] = Math.min(1, this.stain[i] + this.susp[i]);
-        this.susp[i] = 0;
+      if (this.susp[i] > 0.0001 && this.wet[i] < 0.02) {
+        // 落回毯面：先回 stain，满了溢出到 dust（避免单格上限 1 吞掉污渍）
+        const total = this.susp[i];
+        const toStain = Math.min(total, 1 - this.stain[i]);
+        this.stain[i] += toStain;
+        const rest = total - toStain;
+        const toDust = Math.min(rest, 1 - this.dust[i]);
+        this.dust[i] += toDust;
+        this.susp[i] = rest - toDust;
       }
     }
     this._stepAccum += dt;

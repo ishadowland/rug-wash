@@ -4,7 +4,7 @@
 
 **在线玩：** https://sanfine.art/weegames/
 
-![状态](https://img.shields.io/badge/status-live-brightgreen) ![tests](https://img.shields.io/badge/tests-45%20passed-brightgreen)
+![状态](https://img.shields.io/badge/status-live-brightgreen) ![tests](https://img.shields.io/badge/tests-49%20passed-brightgreen)
 
 ## 状态
 
@@ -13,7 +13,7 @@
 | 产品需求 / 关卡 / 交互设计 | ✅ [`docs/PRD.md`](docs/PRD.md) |
 | 视觉与音频方向 | ✅ [`docs/ART.md`](docs/ART.md) |
 | 核心实现（模拟 / Three.js / 音效 / UI） | ✅ |
-| 自动化测试 | ✅ 单元测试 45/45；真实浏览器端到端冒烟通过 |
+| 自动化测试 | ✅ 单元测试 49/49；真实浏览器端到端冒烟通过 |
 | 上线 sanfine.art/weegames/ | ✅ 2026-12-20 上线，HTTP 200，三方 sha256 一致 |
 
 **进度与需求变更**：需求变更请在本仓库 **Issues** 提出（有模板）；仓库 issue 被每 30 分钟定时巡检，进度也会在交付会话中同步。
@@ -40,7 +40,7 @@
 ```bash
 npm install
 npm run dev        # Vite 开发服务器
-npm test           # 单元测试（vitest，45 条）
+npm test           # 单元测试（vitest，49 条）
 npm run build      # 构建到 dist/
 node scripts/balance.mjs 70   # 难度平衡模拟（蛇形自动玩家）
 ```

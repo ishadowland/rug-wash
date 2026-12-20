@@ -235,3 +235,45 @@ describe('update() coupling', () => {
     }
   });
 });
+
+describe('regressions (opencode review)', () => {
+  it('step 1 also completes if the dust is gone without vacuuming', () => {
+    const w = new World(level);
+    w.dust.fill(0);
+    w.refreshStats();
+    expect(w.stepDone[0]).toBe(true);
+  });
+
+  it('suspended dirt falling back never disappears at the cap', () => {
+    const w = new World(level);
+    const i = 4000;
+    w.stain[i] = 0.8;
+    w.dust[i] = 0.2;
+    w.susp[i] = 0.5;
+    w.wet[i] = 0;
+    w.update(0.02);
+    expect(w.stain[i]).toBeCloseTo(1, 5);
+    expect(w.dust[i]).toBeCloseTo(0.5, 5);
+    expect(w.susp[i]).toBeCloseTo(0, 6);
+    expect(w.stain[i] + w.dust[i] + w.susp[i]).toBeCloseTo(1.5, 5);
+  });
+
+  it('no dead zone for suspended dirt around wet 0.02', () => {
+    const w = new World(level);
+    const c = { i: 0, x: 0.5, y: 0.5 };
+    w.wet.fill(0.025);
+    w.susp[c.i] = 0.5;
+    runTool(w, 'extract', c.x, c.y, 0.3);
+    expect(w.susp[c.i]).toBeLessThan(0.5);
+  });
+
+  it('step 4 does not require 25% of sprayed water to be extracted', () => {
+    const w = new World(level);
+    w.susp.fill(0);
+    w.foam.fill(0);
+    w.waterAdded = 100000;
+    w.waterExtracted = 1;
+    w.refreshStats();
+    expect(w.stepDone[3]).toBe(true);
+  });
+});
