@@ -16,7 +16,7 @@
 import { GRID } from './levels.js';
 import { buildDirt } from './dirt.js';
 import { toolRadius } from './tools.js';
-import { DETERGENTS, getDetergent, foamPhysForKind } from './detergents.js';
+import { DETERGENTS, FOAM_DECAY_MUL, FOAM_EXTRACT_MUL } from './detergents.js';
 import { getMaterial } from './materials.js';
 import { stepsForLevel } from './steps.js';
 
@@ -94,6 +94,7 @@ export class World {
     this.wear = new Float32Array(CELLS);
     this.mud = new Float32Array(CELLS);
     this.detergent = 'general';
+    this.det = DETERGENTS.general;
     this.material = getMaterial(this.level.material);
     this.hp0 = Number.isFinite(this.level.hp) ? this.level.hp : this.material.hp;
     this.steps = stepsForLevel(this.level);
@@ -170,7 +171,10 @@ export class World {
 
   /** 切换清洁剂（general / orange / oxygen） */
   setDetergent(id) {
-    if (DETERGENTS[id]) this.detergent = id;
+    if (DETERGENTS[id]) {
+      this.detergent = id;
+      this.det = DETERGENTS[id];
+    }
   }
 
   /** 当前清洁剂在当前材质上的 HP 敏感度 */
@@ -319,7 +323,7 @@ export class World {
       }
       case 'spray': {
         const before = this.wet[i];
-        const det = getDetergent(this.detergent);
+        const det = this.det || DETERGENTS.general;
         const add = Math.min(1 - before, P.sprayWet * w * dt);
         if (add > 0) {
           this.wet[i] = before + add;
@@ -349,7 +353,7 @@ export class World {
           }
           break;
         }
-        const det = getDetergent(this.detergent);
+        const det = this.det || DETERGENTS.general;
         const sens = this._sens();
         const e = Math.min(1, wet * 1.6) * (0.3 + 0.7 * this.loosen[i]) * (0.6 + 0.4 * det.power);
         if (this.stain[i] > 0) {
@@ -389,7 +393,7 @@ export class World {
             this.stain[i] -= take;
             this.extractedDirt += take;
           }
-          this.foam[i] = Math.max(0, this.foam[i] - P.extractFoam * foamPhysForKind(this.foamKind[i]).foamExtract * w * dt);
+          this.foam[i] = Math.max(0, this.foam[i] - P.extractFoam * (FOAM_EXTRACT_MUL[this.foamKind[i]] || 1) * w * dt);
           if (this.foam[i] <= 0.0005) {
             this.foam[i] = 0;
             this.foamKind[i] = 0;
@@ -437,7 +441,10 @@ export class World {
   /** 每帧推进（蒸发、软化、泡沫消退、悬浮物回落、步骤判定） */
   update(dt) {
     this.time += dt;
-    const detSoft = (DETERGENTS[this.detergent] || DETERGENTS.general).soften;
+    const detSoft = (this.det || DETERGENTS.general).soften;
+    const foamDecayStep = P.foamDecay * dt;
+    const foamDecayMul = FOAM_DECAY_MUL;
+    const foamKind = this.foamKind;
     for (let i = 0; i < CELLS; i++) {
       if (this.stain[i] > 0.002) {
         const w = this.wet[i];
@@ -451,10 +458,10 @@ export class World {
       if (this.wet[i] > 0) this.wet[i] = Math.max(0, this.wet[i] - P.evap * dt);
       if (this.foam[i] > 0) {
         // 三种泡沫消退速度不同：通用最快、大力橙居中、爆炸盐最慢（issue #1/#10）
-        this.foam[i] = Math.max(0, this.foam[i] - P.foamDecay * foamPhysForKind(this.foamKind[i]).foamDecay * dt);
+        this.foam[i] = Math.max(0, this.foam[i] - foamDecayStep * (foamDecayMul[foamKind[i]] || 1));
         if (this.foam[i] <= 0.0005) {
           this.foam[i] = 0;
-          this.foamKind[i] = 0;
+          foamKind[i] = 0;
         }
       }
       if (this.susp[i] > 0.0001 && this.wet[i] < 0.02) {

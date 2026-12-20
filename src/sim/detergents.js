@@ -71,6 +71,10 @@ export const DETERGENT_ORDER = ['general', 'orange', 'oxygen'];
 /** 泡沫形态参数，按 foamKind 下标索引（0 = 无泡沫，回退到通用） */
 export const FOAM_PHYS = [null, DETERGENTS.general, DETERGENTS.orange, DETERGENTS.oxygen];
 
+// 热点循环（world.update / 抽洗）里按 foamKind 直接查表，避免每格函数调用
+export const FOAM_DECAY_MUL = [1, DETERGENTS.general.foamDecay, DETERGENTS.orange.foamDecay, DETERGENTS.oxygen.foamDecay];
+export const FOAM_EXTRACT_MUL = [1, DETERGENTS.general.foamExtract, DETERGENTS.orange.foamExtract, DETERGENTS.oxygen.foamExtract];
+
 export function getDetergent(id) {
   return DETERGENTS[id] || DETERGENTS.general;
 }

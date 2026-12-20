@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DETERGENTS, DETERGENT_ORDER, FOAM_PHYS, foamPhysForKind } from '../src/sim/detergents.js';
+import { DETERGENTS, DETERGENT_ORDER, FOAM_PHYS, FOAM_DECAY_MUL, FOAM_EXTRACT_MUL, foamPhysForKind } from '../src/sim/detergents.js';
 import { LEVELS, GRID } from '../src/sim/levels.js';
 import { World } from '../src/sim/world.js';
 
@@ -31,6 +31,12 @@ describe('detergent foam config (issue #1/#10)', () => {
     expect(FOAM_PHYS[2].id).toBe('orange');
     expect(FOAM_PHYS[3].id).toBe('oxygen');
     expect(foamPhysForKind(99).id).toBe('general');
+    // 热点循环用的查表数组必须与 detergent 配置保持一致
+    for (const id of DETERGENT_ORDER) {
+      const k = DETERGENTS[id].foamKind;
+      expect(FOAM_DECAY_MUL[k]).toBe(DETERGENTS[id].foamDecay);
+      expect(FOAM_EXTRACT_MUL[k]).toBe(DETERGENTS[id].foamExtract);
+    }
   });
 
   it('每种清洁剂都声明了完整的泡沫参数与合法颜色', () => {
