@@ -1,9 +1,10 @@
 /**
- * 程序化纹理（Canvas 2D）：6 种地毯纹样 + 状态叠加 + 缩略图 / 前后对比图。
+ * 程序化纹理（Canvas 2D）：7 种地毯纹样 + 状态叠加 + 缩略图 / 前后对比图。
  * 全部本地生成，不依赖任何外部图片（见 docs/ART.md）。
  */
 import { GRID } from '../sim/levels.js';
 import { buildDirt } from '../sim/dirt.js';
+import { matRegions } from '../sim/mats.js';
 
 function rngFrom(seed) {
   let a = seed | 0;
@@ -400,6 +401,62 @@ function drawBigWool(ctx, rnd) {
   speckle(ctx, rnd, 1600, 0.08);
 }
 
+/* ── 7. PET 汽车脚垫 ────────────────────────── */
+function drawPet(ctx, rnd) {
+  ctx.fillStyle = '#2C2C30';
+  fillRectN(ctx, 0, 0, 1, 1);
+  // 绒面纤维底
+  for (let i = 0; i < 2800; i++) {
+    const x = rnd();
+    const y = rnd();
+    const a = -Math.PI / 2 + (rnd() - 0.5) * 1.1;
+    ctx.strokeStyle = rnd() > 0.5 ? 'rgba(126,128,136,0.15)' : 'rgba(10,10,12,0.30)';
+    ctx.lineWidth = 0.0026 + rnd() * 0.0022;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * 0.010, y + Math.sin(a) * 0.008);
+    ctx.stroke();
+  }
+  // 防滑钉纹：规则圆点阵列
+  const cols = 13;
+  const rows = 9;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cx = (c + 0.5) / cols;
+      const cy = (r + 0.5) / rows;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 0.0155, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx - 0.004, cy - 0.004, 0.0115, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(176,179,188,0.13)';
+      ctx.fill();
+    }
+  }
+  // 中央压印标识块
+  ctx.save();
+  ctx.translate(0.5, 0.5);
+  ctx.rotate(-0.06);
+  ctx.fillStyle = 'rgba(214,182,120,0.30)';
+  ctx.fillRect(-0.19, -0.035, 0.38, 0.07);
+  ctx.strokeStyle = 'rgba(214,182,120,0.16)';
+  ctx.lineWidth = 0.004;
+  ctx.strokeRect(-0.21, -0.055, 0.42, 0.11);
+  ctx.restore();
+  // 边缘包边 + 缝线
+  frame(ctx, { bw: 0.055, fill: '#1A1A1D' });
+  ctx.strokeStyle = 'rgba(190,192,200,0.22)';
+  ctx.lineWidth = 0.0035;
+  ctx.strokeRect(0.042, 0.042, 0.916, 0.916);
+  ctx.setLineDash([0.012, 0.012]);
+  ctx.strokeStyle = 'rgba(214,182,120,0.34)';
+  ctx.lineWidth = 0.0035;
+  ctx.strokeRect(0.026, 0.026, 0.948, 0.948);
+  ctx.setLineDash([]);
+  speckle(ctx, rnd, 900, 0.07);
+}
+
 const STYLES = {
   sisal: drawSisal,
   herringbone: drawHerringbone,
@@ -407,6 +464,7 @@ const STYLES = {
   shag: drawShag,
   persian: drawPersian,
   bigwool: drawBigWool,
+  pet: drawPet,
 };
 
 export const STYLE_IDS = Object.keys(STYLES);
@@ -449,65 +507,81 @@ export const LIGHT_PALETTE = {
   stain0: [0.27, 0.16, 0.1],
   stain1: [0.63, 0.48, 0.31],
   susp: [0.34, 0.25, 0.14],
+  mud: [0.36, 0.28, 0.18],
 };
 export const DARK_PALETTE = {
   dust: [0.86, 0.82, 0.72],
   stain0: [0.8, 0.66, 0.46],
   stain1: [0.96, 0.92, 0.82],
   susp: [0.66, 0.56, 0.4],
+  mud: [0.6, 0.52, 0.38],
 };
 export function dirtPalette(level) {
-  return level && (level.style === 'persian' || level.style === 'bigwool') ? DARK_PALETTE : LIGHT_PALETTE;
+  return level && (level.style === 'persian' || level.style === 'bigwool' || level.style === 'pet')
+    ? DARK_PALETTE
+    : LIGHT_PALETTE;
 }
 
-/** 把模拟状态叠加到已画好的纹样上（缩略图 / 前后对比用） */
-export function drawStateOverlay(ctx, w, h, a, palette = LIGHT_PALETTE) {
+/**
+ * 把模拟状态叠加到已画好的纹样上（缩略图 / 前后对比用）。
+ * region 给出时只叠加该网格区域（多块脚垫时逐块画）。
+ */
+export function drawStateOverlay(ctx, w, h, a, palette = LIGHT_PALETTE, region = null) {
   const S = GRID;
+  const r = region || { gx0: 0, gy0: 0, gx1: GRID, gy1: GRID };
+  const rw = Math.max(1, r.gx1 - r.gx0);
+  const rh = Math.max(1, r.gy1 - r.gy0);
   const small = document.createElement('canvas');
-  small.width = S;
-  small.height = S;
+  small.width = rw;
+  small.height = rh;
   const sc = small.getContext('2d');
-  const img = sc.createImageData(S, S);
+  const img = sc.createImageData(rw, rh);
   const data = img.data;
-  for (let i = 0; i < S * S; i++) {
-    const dust = a.dust ? a.dust[i] : 0;
-    const stain = a.stain ? a.stain[i] : 0;
-    const susp = a.susp ? a.susp[i] : 0;
-    const wet = a.wet ? a.wet[i] : 0;
-    const loosen = a.loosen ? a.loosen[i] : 0;
-    const damage = a.damage ? a.damage[i] : 0;
-    const foam = a.foam ? a.foam[i] : 0;
-    let rr = 0;
-    let gg = 0;
-    let bb = 0;
-    let aa = 0;
-    const over = (cr, cg, cb, ca) => {
-      if (ca <= 0) return;
-      const outA = ca + aa * (1 - ca);
-      if (outA > 0) {
-        rr = (cr * ca + rr * aa * (1 - ca)) / outA;
-        gg = (cg * ca + gg * aa * (1 - ca)) / outA;
-        bb = (cb * ca + bb * aa * (1 - ca)) / outA;
-      }
-      aa = outA;
-    };
-    const st0 = palette.stain0;
-    const st1 = palette.stain1;
-    over(palette.dust[0] * 255, palette.dust[1] * 255, palette.dust[2] * 255, clamp01(dust * 0.72));
-    over(
-      (st0[0] + (st1[0] - st0[0]) * loosen) * 255,
-      (st0[1] + (st1[1] - st0[1]) * loosen) * 255,
-      (st0[2] + (st1[2] - st0[2]) * loosen) * 255,
-      clamp01(stain * 0.86)
-    );
-    over(palette.susp[0] * 255, palette.susp[1] * 255, palette.susp[2] * 255, clamp01(susp * 0.7));
-    over(30, 62, 100, clamp01(wet * 0.16));
-    over(235, 232, 224, clamp01(damage * 0.55));
-    over(250, 252, 253, clamp01(foam * 0.85));
-    data[i * 4] = rr | 0;
-    data[i * 4 + 1] = gg | 0;
-    data[i * 4 + 2] = bb | 0;
-    data[i * 4 + 3] = (aa * 255) | 0;
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      const i = (r.gy0 + y) * GRID + (r.gx0 + x);
+      const dust = a.dust ? a.dust[i] : 0;
+      const stain = a.stain ? a.stain[i] : 0;
+      const susp = a.susp ? a.susp[i] : 0;
+      const wet = a.wet ? a.wet[i] : 0;
+      const loosen = a.loosen ? a.loosen[i] : 0;
+      const damage = a.damage ? a.damage[i] : 0;
+      const foam = a.foam ? a.foam[i] : 0;
+      const mud = a.mud ? a.mud[i] : 0;
+      let rr = 0;
+      let gg = 0;
+      let bb = 0;
+      let aa = 0;
+      const over = (cr, cg, cb, ca) => {
+        if (ca <= 0) return;
+        const outA = ca + aa * (1 - ca);
+        if (outA > 0) {
+          rr = (cr * ca + rr * aa * (1 - ca)) / outA;
+          gg = (cg * ca + gg * aa * (1 - ca)) / outA;
+          bb = (cb * ca + bb * aa * (1 - ca)) / outA;
+        }
+        aa = outA;
+      };
+      const st0 = palette.stain0;
+      const st1 = palette.stain1;
+      over(palette.dust[0] * 255, palette.dust[1] * 255, palette.dust[2] * 255, clamp01(dust * 0.72));
+      over(
+        (st0[0] + (st1[0] - st0[0]) * loosen) * 255,
+        (st0[1] + (st1[1] - st0[1]) * loosen) * 255,
+        (st0[2] + (st1[2] - st0[2]) * loosen) * 255,
+        clamp01(stain * 0.86)
+      );
+      over(palette.susp[0] * 255, palette.susp[1] * 255, palette.susp[2] * 255, clamp01(susp * 0.7));
+      over(palette.mud[0] * 255, palette.mud[1] * 255, palette.mud[2] * 255, clamp01(mud * 0.92));
+      over(30, 62, 100, clamp01(wet * 0.16));
+      over(235, 232, 224, clamp01(damage * 0.55));
+      over(250, 252, 253, clamp01(foam * 0.85));
+      const o = (y * rw + x) * 4;
+      data[o] = rr | 0;
+      data[o + 1] = gg | 0;
+      data[o + 2] = bb | 0;
+      data[o + 3] = (aa * 255) | 0;
+    }
   }
   sc.putImageData(img, 0, 0);
   ctx.save();
@@ -519,13 +593,13 @@ export function drawStateOverlay(ctx, w, h, a, palette = LIGHT_PALETTE) {
 /**
  * 任务卡缩略图 / 结算前后对比图。
  * world 传 null 时画「初始状态」；传 World 时画当前状态。
+ * 多块脚垫的关卡逐块绘制，块与块之间是车厢地板。
  */
 export function renderCarpetPreview(canvas, level, world = null) {
   const w = canvas.width;
   const h = canvas.height;
   const ctx = canvas.getContext('2d');
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawPattern(ctx, w, h, level.style);
   let arrays;
   if (world) {
     arrays = {
@@ -536,11 +610,34 @@ export function renderCarpetPreview(canvas, level, world = null) {
       foam: world.foam,
       loosen: world.loosen,
       damage: world.damage,
+      mud: world.mud,
     };
   } else {
     const d = buildDirt(level);
-    arrays = { dust: d.dust, stain: d.stain };
+    arrays = { dust: d.dust, stain: d.stain, mud: d.mud };
   }
+
+  const mats = matRegions(level);
+  if (mats.length > 0) {
+    // 车厢地板
+    ctx.fillStyle = '#4A4640';
+    ctx.fillRect(0, 0, w, h);
+    const pal = dirtPalette(level);
+    for (const m of mats) {
+      const mw = Math.max(8, Math.round((m.gx1 - m.gx0) / GRID * w));
+      const mh = Math.max(8, Math.round((m.gy1 - m.gy0) / GRID * h));
+      const off = document.createElement('canvas');
+      off.width = mw;
+      off.height = mh;
+      const octx = off.getContext('2d');
+      drawPattern(octx, mw, mh, level.style);
+      drawStateOverlay(octx, mw, mh, arrays, pal, m);
+      ctx.drawImage(off, Math.round((m.gx0 / GRID) * w), Math.round((m.gy0 / GRID) * h));
+    }
+    return canvas;
+  }
+
+  drawPattern(ctx, w, h, level.style);
   drawStateOverlay(ctx, w, h, arrays, dirtPalette(level));
   return canvas;
 }

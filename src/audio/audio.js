@@ -9,6 +9,8 @@ const CFG = {
   brush: { filter: { type: 'bandpass', freq: 950, q: 0.7 }, noiseGain: 0.5, osc: null, oscGain: 0 },
   extract: { filter: { type: 'lowpass', freq: 300, q: 0.6 }, noiseGain: 0.5, osc: { type: 'triangle', freq: 110, lp: 450 }, oscGain: 0.18 },
   dryer: { filter: { type: 'bandpass', freq: 1500, q: 0.55 }, noiseGain: 0.4, osc: null, oscGain: 0 },
+  // 高压洗车机：尖锐的水声 + 泵的低频轰鸣（issue #2）
+  washer: { filter: { type: 'highpass', freq: 1900, q: 0.45 }, noiseGain: 0.44, osc: { type: 'sawtooth', freq: 44, lp: 190 }, oscGain: 0.24 },
 };
 
 export class AudioEngine {
