@@ -302,6 +302,7 @@ function startLevel(levelId) {
   $('#hud-level-sub').textContent = `${'★'.repeat(level.stars)} ${level.dirtLabel} · ${level.size.w.toFixed(1)}×${level.size.h.toFixed(1)} m · ${getMaterial(level.material).name} HP ${level.hp}`;
   $('#hud-timer').classList.remove('warn');
   $('#pause-overlay').classList.add('hidden');
+  resetViewHelp();
   renderSteps();
   selectTool('vacuum');
   selectDetergent(state.detergent, false);
@@ -322,6 +323,9 @@ function startLevel(levelId) {
 
 function bindScenePointer(scene) {
   const el = scene.renderer.domElement;
+  const pointers = new Map(); // pointerId → { x, y, type }
+  let mouseDrag = null; // { mode: 'orbit' | 'pan', x, y }
+  let gesture = null; // { dist, mx, my } 双指/三指手势的上一次快照
 
   const toWorld = (e) => {
     const p = scene.screenToCarpet(e.clientX, e.clientY);
@@ -335,20 +339,116 @@ function bindScenePointer(scene) {
     };
   };
 
+  const centroid = () => {
+    let x = 0;
+    let y = 0;
+    for (const p of pointers.values()) {
+      x += p.x;
+      y += p.y;
+    }
+    const n = pointers.size || 1;
+    return { x: x / n, y: y / n };
+  };
+
+  const spread = () => {
+    const pts = [...pointers.values()];
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  };
+
+  const syncGesture = () => {
+    if (pointers.size >= 2) {
+      const c = centroid();
+      gesture = { dist: spread(), mx: c.x, my: c.y };
+    } else {
+      gesture = null;
+    }
+  };
+
+  const stopPaint = () => {
+    state.pointerDown = false;
+    state.prevGrid = null;
+  };
+
   el.addEventListener('pointermove', (e) => {
+    const tracked = pointers.get(e.pointerId);
+    if (tracked) {
+      tracked.x = e.clientX;
+      tracked.y = e.clientY;
+    }
+
+    // 鼠标拖拽视角（右键旋转 / 中键或 Shift+右键平移）
+    if (mouseDrag) {
+      const dx = e.clientX - mouseDrag.x;
+      const dy = e.clientY - mouseDrag.y;
+      mouseDrag.x = e.clientX;
+      mouseDrag.y = e.clientY;
+      if (mouseDrag.mode === 'pan') scene.panCamera(dx, dy);
+      else scene.orbitCamera(dx, dy);
+      markCameraHint();
+      return;
+    }
+
+    // 触屏多指手势：双指旋转 + 捏合缩放，三指平移
+    if (pointers.size >= 2 && gesture) {
+      const c = centroid();
+      const dist = spread();
+      const dx = c.x - gesture.mx;
+      const dy = c.y - gesture.my;
+      if (pointers.size >= 3) {
+        scene.panCamera(dx, dy);
+      } else {
+        if (dx || dy) scene.orbitCamera(dx, dy);
+        if (gesture.dist > 8 && dist > 8) scene.zoomCamera(gesture.dist / dist);
+      }
+      gesture = { dist, mx: c.x, my: c.y };
+      markCameraHint();
+      return;
+    }
+
+    // 触屏单指未按下时不更新工具落点（鼠标悬停才跟手）
+    if (e.pointerType !== 'mouse' && !state.pointerDown) return;
+
     const p = toWorld(e);
     if (p) state.pointer = p;
   });
 
   el.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (state.paused || state.finished) return;
-    state.audio.ensure();
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
     try {
       el.setPointerCapture(e.pointerId);
     } catch {
       /* ignore */
     }
+
+    if (e.pointerType === 'mouse') {
+      if (e.button === 2 || e.button === 1) {
+        const pan = e.button === 1 || e.shiftKey;
+        mouseDrag = { mode: pan ? 'pan' : 'orbit', x: e.clientX, y: e.clientY };
+        stopPaint();
+        e.preventDefault();
+        return;
+      }
+      if (e.button !== 0) return;
+      if (e.shiftKey) {
+        mouseDrag = { mode: 'pan', x: e.clientX, y: e.clientY };
+        stopPaint();
+        e.preventDefault();
+        return;
+      }
+    }
+
+    if (state.paused || state.finished) return;
+
+    // 第二根手指落下：取消清洁，改由多指手势接管（旋转 / 缩放 / 平移）
+    if (pointers.size >= 2) {
+      stopPaint();
+      syncGesture();
+      e.preventDefault();
+      return;
+    }
+
+    state.audio.ensure();
     const p = toWorld(e);
     if (!p) return;
     state.pointer = p;
@@ -358,21 +458,82 @@ function bindScenePointer(scene) {
   });
 
   const up = (e) => {
-    state.pointerDown = false;
-    state.prevGrid = null;
+    pointers.delete(e.pointerId);
     try {
       el.releasePointerCapture(e.pointerId);
     } catch {
       /* ignore */
     }
+    if (e.pointerType === 'mouse') {
+      mouseDrag = null;
+      stopPaint();
+    } else {
+      if (pointers.size === 0) stopPaint();
+      syncGesture();
+    }
   };
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
   el.addEventListener('pointerleave', () => {
-    if (!state.pointerDown) state.pointer = null;
+    if (!state.pointerDown && !mouseDrag) state.pointer = null;
   });
   el.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // 滚轮缩放（触屏板双指滚动也会走 wheel）
+  el.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      scene.zoomCameraByWheel(e.deltaY);
+      markCameraHint();
+    },
+    { passive: false }
+  );
 }
+
+function markCameraHint() {
+  const help = $('#view-help');
+  if (help) help.classList.add('fade');
+}
+
+let viewHelpTimer = null;
+
+/** 每关开局重新展示视角操作提示，15 秒后自动淡出（首次操作视角也会立即淡出） */
+function resetViewHelp() {
+  const help = $('#view-help');
+  if (!help) return;
+  help.classList.remove('fade');
+  if (viewHelpTimer) clearTimeout(viewHelpTimer);
+  viewHelpTimer = setTimeout(() => {
+    viewHelpTimer = null;
+    markCameraHint();
+  }, 15000);
+}
+
+function resetView() {
+  if (!state.scene) return;
+  state.scene.resetCamera();
+  state.audio.click();
+  markCameraHint();
+}
+
+function nudgeCamera(key, shift) {
+  if (!state.scene) return;
+  const k = 20; // px，按像素增量走同一套限位逻辑
+  if (shift) {
+    if (key === 'ArrowLeft') state.scene.panCamera(k, 0);
+    else if (key === 'ArrowRight') state.scene.panCamera(-k, 0);
+    else if (key === 'ArrowUp') state.scene.panCamera(0, k);
+    else if (key === 'ArrowDown') state.scene.panCamera(0, -k);
+  } else {
+    if (key === 'ArrowLeft') state.scene.orbitCamera(k, 0);
+    else if (key === 'ArrowRight') state.scene.orbitCamera(-k, 0);
+    else if (key === 'ArrowUp') state.scene.orbitCamera(0, k);
+    else if (key === 'ArrowDown') state.scene.orbitCamera(0, -k);
+  }
+  markCameraHint();
+}
+
 
 function loop(ts) {
   if (state.screen !== 'play' || !state.scene || !state.world) return;
@@ -540,6 +701,8 @@ function bindUi() {
     backToList();
   });
   $('#btn-pause').addEventListener('click', () => setPaused(!state.paused));
+  const viewResetBtn = $('#btn-view-reset');
+  if (viewResetBtn) viewResetBtn.addEventListener('click', resetView);
   $('#btn-resume').addEventListener('click', () => setPaused(false));
   $('#btn-quit').addEventListener('click', () => {
     setPaused(false);
@@ -576,6 +739,19 @@ function bindUi() {
         e.preventDefault();
       } else if (e.key === ' ') {
         setPaused(!state.paused);
+        e.preventDefault();
+      } else if (e.key.startsWith('Arrow')) {
+        nudgeCamera(e.key, e.shiftKey);
+        e.preventDefault();
+      } else if (e.key === 'r' || e.key === 'R') {
+        resetView();
+      } else if (e.key === '+' || e.key === '=') {
+        if (state.scene) state.scene.zoomCamera(0.9);
+        markCameraHint();
+        e.preventDefault();
+      } else if (e.key === '-' || e.key === '_') {
+        if (state.scene) state.scene.zoomCamera(1.1);
+        markCameraHint();
         e.preventDefault();
       } else if (e.key === 'Escape') {
         setPaused(!state.paused);
@@ -620,6 +796,7 @@ function init() {
     },
     setTool: selectTool,
     getScore: () => state.lastScore || null,
+    cameraState: () => (state.scene ? state.scene.cameraState() : null),
   };
 }
 
