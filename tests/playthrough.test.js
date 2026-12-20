@@ -12,9 +12,14 @@ const SPEED = 70; // 网格格/秒，与 scripts/balance.mjs 默认一致
 function buildWaypoints(R) {
   const m = R * 0.9;
   const spacing = R * 1.1;
+  const span = N - 2 * m;
+  // 行数取整后**均匀铺开**，保证最后一行正好落在 N - m。
+  // （旧写法用 y += spacing 累加，最后一行会停在 106.7，网格底部约 10 行扫不到）
+  const rows = Math.max(1, Math.round(span / spacing));
   const pts = [];
   let dir = 1;
-  for (let y = m; y <= N - m; y += spacing) {
+  for (let i = 0; i < rows; i++) {
+    const y = rows === 1 ? m : m + (i * span) / (rows - 1);
     pts.push(dir > 0 ? [m, y] : [N - m, y]);
     pts.push(dir > 0 ? [N - m, y] : [m, y]);
     dir *= -1;
