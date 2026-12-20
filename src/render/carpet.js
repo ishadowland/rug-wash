@@ -7,16 +7,19 @@
  */
 import * as THREE from 'three';
 import { GRID } from '../sim/levels.js';
-import { matOutline, matRegions, matWorldRect } from '../sim/mats.js';
+import { matOutline, matRegions, matWorldRect, matLocalToGrid } from '../sim/mats.js';
 import { drawPattern, makeNoiseCanvas, dirtPalette } from './textures.js';
 
 const VERT = /* glsl */ `
   uniform vec3 uBrush; // 本地坐标 x, y, 强度
   uniform float uTime;
+  attribute vec2 aPrintUv; // 印花贴图的 UV（**垫子局部** 0..1，与状态纹理的网格 UV 不同）
   varying vec2 vUv;
+  varying vec2 vPrintUv;
   varying vec3 vWorld;
   void main() {
     vUv = uv;
+    vPrintUv = aPrintUv;
     vec3 p = position;
     float d = distance(p.xy, uBrush.xy);
     // 凹陷上限 0.018：地毯 mesh 在 y=0.02，凹太深会穿到 y=0 的木地板下面，
@@ -44,10 +47,14 @@ const FRAG = /* glsl */ `
   uniform vec3 uSusp;
   uniform vec3 uMud;
   varying vec2 vUv;
+  varying vec2 vPrintUv;
   varying vec3 vWorld;
 
   void main() {
-    vec4 baseTex = texture2D(uMap, vUv);
+    // 印花（uMap）是**每块脚垫单独一张**的画布，用垫子局部 UV 采样；
+    // 状态纹理（uTexA/B/C）是整张 128×128 网格，用网格 UV 采样。
+    // 两套 UV 必须分开：混用会让游戏里只显示印花的一小块（issue #2 反馈）。
+    vec4 baseTex = texture2D(uMap, vPrintUv);
     // 脚垫外形：纹样画布上垫子之外的像素是透明的，这里按 alpha 抠掉，
     // 剪影与 sim 层（泥沙只长在垫子上）用的是同一份多边形
     if (baseTex.a < 0.5) discard;
@@ -154,7 +161,7 @@ function roundedRectShape(width, height, radius) {
  *
  * inset 是内缩量（米），用于做高边包边的内圈。
  */
-function matOutlineShape(rect, mat, inset = 0) {
+export function matOutlineShape(rect, mat, inset = 0) {
   const s = new THREE.Shape();
   const pts = mat && mat.shape ? matOutline(mat, inset / rect.w) : null;
   if (!pts) {
@@ -171,7 +178,10 @@ function matOutlineShape(rect, mat, inset = 0) {
   for (let i = 0; i < pts.length; i++) {
     // 多边形是网格局部坐标（x: 0..1 对应 gx0..gx1，y: 0..1 对应 gy0..gy1）
     const x = (pts[i].x - 0.5) * rect.w;
-    const y = (0.5 - pts[i].y) * rect.h; // y+ 远离相机 = 脚尖端
+    // gy0 一侧靠相机（局部 y = -h/2），gy1 一侧远离相机（局部 y = +h/2）。
+    // 与印花画布（matPhysicalOutline）、状态纹理、sim 层的多边形保持同一个方向，
+    // 否则剪影和花纹会前后颠倒（脚跟端的让位缺口跑到脚尖端那头）。
+    const y = (pts[i].y - 0.5) * rect.h;
     if (i === 0) s.moveTo(x, y);
     else s.lineTo(x, y);
   }
@@ -180,23 +190,66 @@ function matOutlineShape(rect, mat, inset = 0) {
 }
 
 /**
- * 把几何体顶点的 uv 映射到该脚垫对应的全局网格子区域（拾取与状态纹理共用）。
+ * 把几何体的 uv 映射成两套：
+ *   · `uv`      —— 网格归一化（0..1 覆盖整张 128×128 网格），状态纹理用；
+ *                  拾取也靠它反算网格坐标，所以必须是网格坐标。
+ *   · `aPrintUv` —— 垫子局部（0..1 覆盖这块垫子），印花贴图用。
+ *
+ * 印花画布是**每块脚垫单独一张**的（`drawPattern` 的 mat 参数），
+ * 所以必须用垫子局部 UV 采样；早先两套 UV 混用，导致游戏里只采到印花的一小块，
+ * 边框带、角饰、团花全都不在画面上（issue #2 反馈：纹样和实物差太多）。
  *
  * 局部 y+ 远离相机（= 脚尖端 = gy1 一侧），所以 v 要随 ly 增大而增大，
  * 否则贴图会沿长度方向前后翻转（脚跟端的花纹会跑到脚尖端）。
  */
-function mapMatUV(geo, rect, mat, N) {
+export function applyMatUVs(geo, rect, mat, N) {
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
-  if (!uv) return;
+  const print = new Float32Array(pos.count * 2);
   for (let i = 0; i < pos.count; i++) {
     const lx = pos.getX(i);
     const ly = pos.getY(i);
     const u = Math.max(0, Math.min(1, (lx + rect.w / 2) / rect.w));
     const v = Math.max(0, Math.min(1, (ly + rect.h / 2) / rect.h));
-    uv.setXY(i, (mat.gx0 + u * (mat.gx1 - mat.gx0)) / N, (mat.gy0 + v * (mat.gy1 - mat.gy0)) / N);
+    print[i * 2] = u;
+    print[i * 2 + 1] = v;
+    if (uv) {
+      if (mat) {
+        // 局部 t=0（靠相机 / gy0）→ 网格 gy0，与 sim 层同一份换算
+        const g = matLocalToGrid(mat, u, v);
+        uv.setXY(i, g.gx / N, g.gy / N);
+      } else {
+        uv.setXY(i, u, v);
+      }
+    }
   }
-  uv.needsUpdate = true;
+  if (uv) uv.needsUpdate = true;
+  geo.setAttribute('aPrintUv', new THREE.BufferAttribute(print, 2));
+}
+
+/**
+ * 去掉 ExtrudeGeometry 的顶盖 / 底盖（materialIndex 0 的分组），只留侧壁。
+ *
+ * 脚垫的顶盖会和印花面共面 → z-fighting（画面上一片黑斑压住花纹）；
+ * 而且刷压凹陷时顶盖会从印花下面顶出来，变成一块黑斑。
+ * 只保留侧壁（= 黑色针织包边）就没这些问题：侧壁比印花面高 1mm，
+ * 低角度看是一圈包边，不会看穿、也看不到模型后边。
+ */
+function stripExtrudeCaps(geo) {
+  const side = geo.groups.find((g) => g.materialIndex === 1);
+  if (!side) return geo;
+  const start = side.start;
+  const count = side.count;
+  const g = new THREE.BufferGeometry();
+  const cut = (attr, itemSize) => {
+    if (!attr) return null;
+    return new THREE.BufferAttribute(attr.array.slice(start * itemSize, (start + count) * itemSize), itemSize);
+  };
+  g.setAttribute('position', cut(geo.attributes.position, 3));
+  g.setAttribute('normal', cut(geo.attributes.normal, 3));
+  g.setAttribute('uv', cut(geo.attributes.uv, 2));
+  g.computeBoundingSphere();
+  return g;
 }
 
 /**
@@ -232,12 +285,17 @@ export function createCarpet(level) {
 
   const pal = dirtPalette(level);
   const meshes = [];
+  const pickMeshes = []; // 只有毯面参与射线拾取（垫体侧壁的 uv 没有意义）
   const brushMeshes = [];
   const disposables = [];
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.9, metalness: 0.05 });
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x22262a, roughness: 0.94, metalness: 0.02 });
-  const padRidgeMat = new THREE.MeshStandardMaterial({ color: 0x30363b, roughness: 0.85, metalness: 0.05 });
-  disposables.push(rimMat, padMat, padRidgeMat);
+  // 垫体侧壁（黑色针织包边）：双面渲染，低角度看过去不会看穿到模型背面
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1c20,
+    roughness: 0.92,
+    metalness: 0.03,
+    side: THREE.DoubleSide,
+  });
+  disposables.push(bodyMat);
   // 每块脚垫：网格区域 + 世界矩形
   const pieces = mats.length
     ? mats.map((m) => ({ mat: m, rect: matWorldRect(level, m) }))
@@ -249,9 +307,13 @@ export function createCarpet(level) {
     const pattern = document.createElement('canvas');
     pattern.width = 1024;
     pattern.height = Math.max(256, Math.round((1024 * rect.h) / rect.w));
-    drawPattern(pattern.getContext('2d'), pattern.width, pattern.height, level.style, { mat });
+    drawPattern(pattern.getContext('2d'), pattern.width, pattern.height, level.style, { mat, worldW: rect.w });
     const map = new THREE.CanvasTexture(pattern);
-    map.colorSpace = THREE.SRGBColorSpace;
+    // 这个着色器整体在 **gamma 空间**运算（污渍 / 泡沫 / 磨损的配色都是按 sRGB 直调的），
+    // 所以贴图必须**原样采样**（NoColorSpace），输出也不做色彩空间转换。
+    // 若把贴图标成 SRGBColorSpace，GPU 会在采样时解码成线性值，
+    // 画面就会比印花画布暗一大截（红地 #851017 渲成 #3B150B）。
+    map.colorSpace = THREE.NoColorSpace;
     map.anisotropy = 8;
     map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
     disposables.push(map);
@@ -278,85 +340,83 @@ export function createCarpet(level) {
     disposables.push(material);
 
     if (mat) {
-      // 真实脚垫造型（issue #2 反馈）：轮廓绒面 + 高边包边 + 脚跟垫 + 后排中央通道凸起
-      const topGeo = new THREE.ShapeGeometry(matOutlineShape(rect, mat, 0.006), 12);
-      mapMatUV(topGeo, rect, mat, N);
+      // ── 汽车脚垫建模（issue #2） ────────────────────────────────
+      // 参照实物：一块**实心薄板**——短绒印花面 + 黑色针织包边（侧壁）+ 橡胶底。
+      //   · 毯面：整块轮廓的印花面（贴图按 alpha 抠出真实剪影，剪影 = 印花轮廓）
+      //   · 垫体：沿同一轮廓挤出的实心板 —— 侧壁就是包边，底面就是橡胶底。
+      //     整块是**闭合**的，低角度看不会穿帮、不会看到模型后边。
+      //   · 前排脚跟 / 后排中央：带印花的**浅浮雕**（不是黑色方块，印花连续）
+      const SLAB_H = 0.016; // 垫子总厚（短绒 + 橡胶底），米
+      const TOP_Y = 0.002 + SLAB_H; // 毯面离地高度
+      const shape = matOutlineShape(rect, mat, 0);
+
+      // 垫体：沿轮廓挤出的**侧壁**（= 黑色针织包边），不要顶盖
+      // 侧壁比毯面高 1mm：低角度看是一圈包边，实心、不看穿；
+      // 去掉顶盖是为了不和印花面 z-fighting（issue #2 反馈里那片黑斑）。
+      const bodyGeo = new THREE.ExtrudeGeometry(shape, {
+        depth: TOP_Y + 0.001,
+        bevelEnabled: false,
+        curveSegments: 6,
+      });
+      const wallGeo = stripExtrudeCaps(bodyGeo);
+      const body = new THREE.Mesh(wallGeo, bodyMat);
+      body.rotation.x = -Math.PI / 2;
+      body.position.set(rect.x, 0, rect.z);
+      body.userData.rect = rect;
+      body.receiveShadow = true;
+      disposables.push(bodyGeo, wallGeo);
+
+      // 毯面：按网格密度铺的平面（刷压凹陷 / 水波需要密顶点），
+      // 真实轮廓由贴图 alpha 抠出，shader 里 discard 掉垫外的像素
+      const segX = Math.max(8, mat.w);
+      const segY = Math.max(8, mat.h);
+      const topGeo = new THREE.PlaneGeometry(rect.w, rect.h, segX, segY);
+      applyMatUVs(topGeo, rect, mat, N);
       const mesh = new THREE.Mesh(topGeo, material);
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(rect.x, 0.02, rect.z);
+      mesh.position.set(rect.x, TOP_Y, rect.z);
       mesh.userData.rect = rect;
       brushMeshes.push(mesh);
+      pickMeshes.push(mesh);
       disposables.push(topGeo);
 
-      if (mat.id === 'rear') {
-        // 后排连体垫的中央隆起通道
-        const humpShape = roundedRectShape(rect.w * 0.26, rect.h * 0.62, rect.w * 0.11);
-        const humpGeo = new THREE.ExtrudeGeometry(humpShape, {
-          depth: 0.045,
+      // 带印花的浅浮雕：脚跟加厚区（前排）/ 中央通道（后排）
+      // 用同一份印花材质 + 按位置映射 uv，所以花纹在浮雕上连续
+      const relief = (shape2d, depth, offsetY) => {
+        const geo = new THREE.ExtrudeGeometry(shape2d, {
+          depth,
           bevelEnabled: true,
-          bevelThickness: 0.022,
-          bevelSize: 0.028,
-          bevelSegments: 3,
-          curveSegments: 8,
-        });
-        humpGeo.translate(0, rect.h * 0.12, 0.001);
-        mapMatUV(humpGeo, rect, mat, N);
-        const hump = new THREE.Mesh(humpGeo, material);
-        mesh.add(hump);
-        disposables.push(humpGeo);
-      } else {
-        // 前排脚垫脚跟加厚垫（带防滑横棱）
-        const padShape = roundedRectShape(rect.w * 0.38, rect.h * 0.24, rect.w * 0.07);
-        const padGeo = new THREE.ExtrudeGeometry(padShape, {
-          depth: 0.014,
-          bevelEnabled: true,
-          bevelThickness: 0.006,
-          bevelSize: 0.008,
+          bevelThickness: depth * 0.5,
+          bevelSize: depth * 0.8,
           bevelSegments: 2,
           curveSegments: 6,
         });
-        padGeo.translate(0, -rect.h * 0.2, 0.001);
-        const pad = new THREE.Mesh(padGeo, padMat);
-        pad.castShadow = false;
-        mesh.add(pad);
-        disposables.push(padGeo);
-        const ridgeGeo = new THREE.BoxGeometry(rect.w * 0.3, rect.h * 0.018, 0.008);
-        disposables.push(ridgeGeo);
-        for (let k = 0; k < 4; k++) {
-          const ridge = new THREE.Mesh(ridgeGeo, padRidgeMat);
-          ridge.position.set(0, -rect.h * (0.115 + k * 0.055), 0.025);
-          mesh.add(ridge);
-        }
+        geo.translate(0, offsetY, 0);
+        applyMatUVs(geo, rect, mat, N);
+        const m2 = new THREE.Mesh(geo, material);
+        mesh.add(m2);
+        disposables.push(geo);
+        return m2;
+      };
+      if (mat.id === 'rear') {
+        // 后排连体垫的中央通道：浅浅一道隆起（8mm），印花连续
+        relief(roundedRectShape(rect.w * 0.22, rect.h * 0.58, rect.w * 0.1), 0.008, rect.h * 0.1);
+      } else {
+        // 前排脚跟加厚区：1.5mm 的软垫感，几乎看不出来但有层次
+        relief(roundedRectShape(rect.w * 0.4, rect.h * 0.26, rect.w * 0.06), 0.0015, -rect.h * 0.22);
       }
 
-      // 高边包边：比绒面高出一圈的橡胶边框（可拾取，uv 同样映射到网格）
-      const rimShape = matOutlineShape(rect, mat, 0.002);
-      const rimW = Math.min(rect.w, rect.h) * 0.085;
-      rimShape.holes.push(matOutlineShape(rect, mat, Math.max(0.012, rimW)));
-      const rimGeo = new THREE.ExtrudeGeometry(rimShape, {
-        depth: 0.04,
-        bevelEnabled: true,
-        bevelThickness: 0.012,
-        bevelSize: 0.008,
-        bevelSegments: 2,
-        curveSegments: 8,
-      });
-      mapMatUV(rimGeo, rect, mat, N);
-      const rim = new THREE.Mesh(rimGeo, rimMat);
-      rim.rotation.x = -Math.PI / 2;
-      rim.position.set(rect.x, 0.02, rect.z);
-      rim.userData.rect = rect;
-      rim.castShadow = true;
-      disposables.push(rimGeo);
-      meshes.push(mesh, rim);
+      meshes.push(mesh, body);
     } else {
       const geo = new THREE.PlaneGeometry(rect.w, rect.h, 128, 128);
+      applyMatUVs(geo, rect, null, N);
       const mesh = new THREE.Mesh(geo, material);
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set(rect.x, 0.02, rect.z);
       mesh.userData.rect = rect;
       disposables.push(geo);
       brushMeshes.push(mesh);
+      pickMeshes.push(mesh);
       meshes.push(mesh);
     }
   }
@@ -412,6 +472,7 @@ export function createCarpet(level) {
 
   return {
     meshes,
+    pickMeshes,
     mesh: meshes[0],
     update,
     setBrush,
