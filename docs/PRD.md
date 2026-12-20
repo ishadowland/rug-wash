@@ -55,7 +55,7 @@
 | F5 | 计时与结束 | P0 | 每关建议时长即上限的倒计时；到 0 自动验收；随时可「完成验收」；暂停 | 暂停冻结模拟与计时；到点自动结算 |
 | F6 | 计分与验收 | P0 | 任务分、满意度、最终得分、清除污渍量(g)、星级、称号、before/after 对比、指标条 | 公式见 §6；结果页所有数字与模拟状态一致（单元测试） |
 | F7 | 任务列表 | P0 | 6 个任务卡片：缩略图、名称、风格说明、脏污程度、建议时长、星级/最佳分、累计积分 | 卡片能进入对应关卡；进度持久化 |
-| F8 | 音效系统 | P0 | WebAudio 程序化合成 5 种工具工作音 + 完成音 + 环境底噪；静音开关 | 首次用户手势后可发声；无外部音频依赖 |
+| F8 | 音效系统 | P0 | WebAudio 程序化合成 5 种工具工作音 + 完成音 + 环境底噪；静音开关；**每件工具多层叠加（电机/涡轮 + 气流/摩擦/水声 + 起音瞬态），以拟真为优先**（issue #5，配方见 `src/audio/audio.js` 的 `VOICES`） | 首次用户手势后可发声；无外部音频依赖；5 件工具音色可区分且随强度 / 方向变化；`tests/audio.test.js` 覆盖 |
 | F9 | 粒子与动画 | P0 | 尘粒、水雾、泡沫气泡、污水滴、气流、纤维微动、湿区变暗、完工动画 | 对应工具触发对应粒子；`prefers-reduced-motion` 时减少 |
 | F10 | 本地存档 | P0 | localStorage：每关最佳分/星级、累计积分、静音与设置 | 刷新后仍在；数据版本化容错 |
 | F11 | 触屏与响应式 | P0 | Pointer Events 统一鼠标/触屏；手机竖屏可玩；DPR 上限 2 | 手机视口 390×844 下 HUD/工具栏不遮挡操作区 |
@@ -367,7 +367,7 @@ HP 惩罚    P_hp = round( 40 × clamp((0.70 − hpR) / 0.70, 0, 1) )          �
 - **3D**：three.js（当前 0.187）。地毯 = PlaneGeometry + ShaderMaterial；三张 DataTexture 128×128 RGBA：texA=(dust, stain, susp, wet)、texB=(foam, loosen, damage, fluff)、texC=(mud)，每帧上传。深色地毯（波斯/全屋/脚垫）用浅色污渍调色板保证可读（`dirtPalette`）。**多块脚垫**（issue #2）时每块脚垫是一个独立 mesh，共用同一组状态纹理，UV 映射到各自的网格子区域（`src/sim/mats.js`）。
 - **模拟**：`src/sim/` 纯 JS，无 three 依赖（可单测）：`World`、`levels`、`scoring`。每帧按指针轨迹对网格做 capsule 采样。
 - **渲染**：`src/render/scene.js`（相机、灯光、地板、道具）、`carpet.js`（shader + 纹理生成）、`tools.js`（5 个程序化模型 + 指针）、`particles.js`、`textures.js`（Canvas 2D 生成 6 种风格纹理 + 缩略图）。
-- **音频**：`src/audio/audio.js`，WebAudio 节点图：噪声源（白/粉噪）+ 带通/低通 + 振荡器 + LFO + 包络；按工具与强度调参数。
+- **音频**：`src/audio/audio.js`，WebAudio 节点图：每件工具一组独立音轨（`VOICES` 声学配方），噪声源（白噪，各层随机起播偏移）+ 高通/带通/低通 + 振荡器 + 增益；`update()` 每帧按工具 / 按下 / 强度做振幅与频率调制（tremolo、vibrato、咕噜、起音瞬态），起转 / 停转用 `setTargetAtTime` 平滑。
 - **界面**：单个 `index.html` + `src/style.css` + DOM 操作（无框架）；三屏状态机与事件在 `src/main.js`。
 - **测试**：vitest 单元测试（sim / scoring / levels / 存档）；Playwright 或真实浏览器冒烟（加载、开局、操作、结算）；构建产物 `dist/`。
 - **部署**：`ops/deploy.sh` → 上传 `dist/` 到源站 `/opt/weegames/` + 放置 nginx 片段 `/etc/nginx/locations.d/weegames.conf` + `nginx -t` + reload + 线上 sha256 校验。
