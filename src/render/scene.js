@@ -7,8 +7,20 @@ import { GRID } from '../sim/levels.js';
 import { createCarpet } from './carpet.js';
 import { Particles } from './particles.js';
 import { DETERGENTS } from '../sim/detergents.js';
+import {
+  BASE_ELEVATION,
+  createCameraRig,
+  cameraPose,
+  orbitCameraRig,
+  panCameraRig,
+  zoomCameraRig,
+  resetCameraRig,
+} from './cameraRig.js';
 
 const N = GRID;
+const BASE_TARGET_Z = -0.02;
+const ORBIT_SPEED = 0.0055; // rad / px
+const ZOOM_WHEEL_SPEED = 0.0012;
 
 function hexToRgb01(hex) {
   const h = String(hex).replace('#', '');
@@ -277,7 +289,6 @@ export function createGameScene(container, level) {
   scene.background = new THREE.Color('#E7DBC8');
 
   const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 60);
-  const camDir = new THREE.Vector3(0, 0.9, 0.52).normalize();
 
   const hemi = new THREE.HemisphereLight('#fff3df', '#7d6852', 0.95);
   scene.add(hemi);
@@ -341,6 +352,16 @@ export function createGameScene(container, level) {
     mistColor: [0.78, 0.9, 1],
   };
   const { w, h } = level.size;
+  // 相机轨道状态（缩放 / 旋转 / 平移，issue #4）；baseD 是「铺满地毯」的自适应距离
+  const rig = createCameraRig({ halfW: w / 2, halfH: h / 2, baseElev: BASE_ELEVATION });
+  let baseD = 4;
+  const fitCorners = [
+    [-w / 2, -h / 2],
+    [w / 2, -h / 2],
+    [-w / 2, h / 2],
+    [w / 2, h / 2],
+  ];
+  const fitProbe = new THREE.Vector3();
 
   function setTool(id) {
     state.toolId = id;
@@ -358,30 +379,78 @@ export function createGameScene(container, level) {
     fitCamera();
   }
 
+  function applyCamera() {
+    const pose = cameraPose(rig, baseD, BASE_TARGET_Z);
+    camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+    camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
+    camera.updateMatrixWorld();
+  }
+
+  // 用初始正面视角反推「刚好铺满画面」的距离 baseD，再套用当前轨道状态
   function fitCamera() {
-    const corners = [
-      [-w / 2, -h / 2],
-      [w / 2, -h / 2],
-      [-w / 2, h / 2],
-      [w / 2, h / 2],
-    ];
-    const v = new THREE.Vector3();
+    const poseRot = { ...rig, az: 0, elev: rig.baseElev, zoom: 1, panX: 0, panZ: 0 };
     let d = 4;
     for (let it = 0; it < 7; it++) {
-      camera.position.copy(camDir).multiplyScalar(d);
-      camera.lookAt(0, 0, -0.02);
+      const pose = cameraPose(poseRot, d, BASE_TARGET_Z);
+      camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+      camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
       camera.updateMatrixWorld();
       let m = 0;
-      for (const [x, z] of corners) {
-        v.set(x, 0.02, z).project(camera);
-        m = Math.max(m, Math.abs(v.x), Math.abs(v.y));
+      for (const [x, z] of fitCorners) {
+        fitProbe.set(x, 0.02, z).project(camera);
+        m = Math.max(m, Math.abs(fitProbe.x), Math.abs(fitProbe.y));
       }
       if (m < 0.001) break;
       d = (d * m) / 0.73;
     }
-    camera.position.copy(camDir).multiplyScalar(d);
-    camera.lookAt(0, 0, -0.02);
-    camera.updateMatrixWorld();
+    baseD = d;
+    applyCamera();
+  }
+
+  /* ── 相机控制（屏幕像素增量 → 轨道状态） ── */
+
+  function orbitCamera(dxPx, dyPx) {
+    orbitCameraRig(rig, -dxPx * ORBIT_SPEED, dyPx * ORBIT_SPEED);
+    applyCamera();
+  }
+
+  function zoomCamera(factor) {
+    zoomCameraRig(rig, factor);
+    applyCamera();
+  }
+
+  function zoomCameraByWheel(deltaY) {
+    zoomCamera(Math.exp(deltaY * ZOOM_WHEEL_SPEED));
+  }
+
+  // 每屏幕像素对应地毯平面上的米数（随缩放变化），用于平移跟手
+  function worldPerPixel() {
+    const hPx = container.clientHeight || 1;
+    const dist = baseD * rig.zoom;
+    return (2 * Math.tan((camera.fov * Math.PI) / 360) * dist) / hPx;
+  }
+
+  function panCamera(dxPx, dyPx) {
+    const wpp = worldPerPixel();
+    panCameraRig(rig, -dxPx * wpp, dyPx * wpp);
+    applyCamera();
+  }
+
+  function resetCamera() {
+    resetCameraRig(rig);
+    applyCamera();
+  }
+
+  function cameraState() {
+    return {
+      az: rig.az,
+      elev: rig.elev,
+      zoom: rig.zoom,
+      panX: rig.panX,
+      panZ: rig.panZ,
+      baseD,
+      position: camera.position.toArray(),
+    };
   }
 
   function screenToCarpet(clientX, clientY) {
@@ -586,5 +655,21 @@ export function createGameScene(container, level) {
     renderer.dispose();
   }
 
-  return { frame, resize, screenToCarpet, setTool, dispose, renderer, camera, scene, state };
+  return {
+    frame,
+    resize,
+    screenToCarpet,
+    setTool,
+    dispose,
+    renderer,
+    camera,
+    scene,
+    state,
+    orbitCamera,
+    panCamera,
+    zoomCamera,
+    zoomCameraByWheel,
+    resetCamera,
+    cameraState,
+  };
 }
