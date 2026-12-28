@@ -19,7 +19,8 @@ import {
   resetCameraRig,
 } from './cameraRig.js';
 import { TOOL_FORWARD_Z, cameraBasis, toolYaw } from './toolRig.js';
-import { applySurfaceDetail, getSurfaceMaps, makeRoomEnvironment } from './materials.js';
+import { applySurfaceDetail, getSurfaceMaps, makeRoomEnvironment, makeScuffTexture } from './materials.js';
+import { createPropPhysics, makeSphere } from './propPhysics.js';
 
 const N = GRID;
 const BASE_TARGET_Z = -0.02;
@@ -80,6 +81,22 @@ function makeWoodCanvas() {
  * 让同一处起伏同时改变表面的颜色、起伏与反光。
  * 用 `detail: false` 可以给某个面关掉（水面、发光体等不需要细节）。
  */
+/**
+ * 工具的碰撞体（issue #21）。
+ *
+ * 每件工具 = 两个球：**工作端的大头**（真正干活的部位）+ **机身后端**。
+ * dz 是沿「工作端方向」的偏移：0 = 指针处的工作端，负数 = 机身往相机一侧退。
+ * dy 是相对工具模型原点的垂直偏移。
+ */
+const TOOL_COLLIDER = {
+  vacuum: { head: { dz: 0.04, r: 0.19, dy: -0.02 }, body: { dz: -0.3, r: 0.09, dy: 0.1 } },
+  spray: { head: { dz: 0.02, r: 0.06, dy: 0.0 }, body: { dz: -0.32, r: 0.075, dy: 0.12 } },
+  brush: { head: { dz: 0.0, r: 0.1, dy: -0.04 }, body: { dz: -0.12, r: 0.07, dy: 0.06 } },
+  extract: { head: { dz: 0.02, r: 0.13, dy: -0.02 }, body: { dz: -0.22, r: 0.08, dy: 0.08 } },
+  dryer: { head: { dz: 0.02, r: 0.1, dy: 0.0 }, body: { dz: -0.14, r: 0.07, dy: 0.07 } },
+  washer: { head: { dz: 0.04, r: 0.09, dy: 0.02 }, body: { dz: -0.24, r: 0.09, dy: 0.12 } },
+};
+
 function std(color, opts = {}) {
   const { detail = true, repeat = 5, normalScale = 0.4, ...rest } = opts;
   const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.1, ...rest });
@@ -316,6 +333,8 @@ function buildProps(level) {
   soil.position.y = 0.195;
   plant.add(pot, soil);
   const leafMat = std(0x3f5b4a, { roughness: 0.75 });
+  // 叶子单独成组：被工具扫到时可以整体摆一下（软质部分不该像盆一样硬邦邦）
+  const leafGroup = new THREE.Group();
   for (let i = 0; i < 6; i++) {
     const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), leafMat);
     const a = (i / 6) * Math.PI * 2;
@@ -323,8 +342,9 @@ function buildProps(level) {
     leaf.position.set(Math.cos(a) * 0.07, 0.3 + (i % 2) * 0.07, Math.sin(a) * 0.07);
     leaf.rotation.set(Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55);
     leaf.castShadow = true;
-    plant.add(leaf);
+    leafGroup.add(leaf);
   }
+  plant.add(leafGroup);
   plant.position.set(w / 2 + 0.14, 0, -h / 2 + 0.04);
   group.add(plant);
 
@@ -341,7 +361,15 @@ function buildProps(level) {
   bottle.position.set(w / 2 + 0.09, 0, h / 2 - 0.08);
   group.add(bottle);
 
-  return { group, water };
+  // 道具的碰撞体（issue #21）：立在地板上的圆柱
+  //   radius/height 决定能不能被工具撞到；mass 决定被推动的难易程度
+  const propDefs = [
+    { group: bucket, radius: 0.2, height: 0.27, mass: 1.5 }, // 装着水的桶，最沉
+    { group: plant, radius: 0.12, height: 0.38, mass: 0.8, swayGroup: leafGroup },
+    { group: bottle, radius: 0.062, height: 0.21, mass: 0.4 }, // 空瓶最轻，一撞就倒
+  ];
+
+  return { group, water, propDefs };
 }
 
 export function createGameScene(container, level) {
@@ -422,6 +450,27 @@ export function createGameScene(container, level) {
   // 道具
   const props = buildProps(level);
   scene.add(props.group);
+
+  // ── 道具与工具的碰撞交互（issue #21） ────────────────────
+  // 慢速接触：道具被推开（位置改变）；快速撞击：道具被撞倒并累积损伤。
+  const propPhysics = createPropPhysics(props.propDefs);
+  // 破损痕迹：道具脚下的碎屑贴片，随损伤淡入
+  const scuffTex = makeScuffTexture();
+  const scuffMat = new THREE.MeshBasicMaterial({
+    map: scuffTex,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const scuffMeshes = [];
+  for (const def of props.propDefs) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), scuffMat.clone());
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(def.group.position.x, 0.004, def.group.position.z);
+    m.renderOrder = 1;
+    scene.add(m);
+    scuffMeshes.push(m);
+  }
 
   // 粒子
   const particles = new Particles(900);
@@ -531,6 +580,8 @@ export function createGameScene(container, level) {
     toolId: 'vacuum',
     toolX: 0,
     toolZ: 0,
+    toolVX: 0, // 工具在世界里的速度（碰撞响应要用，issue #21）
+    toolVZ: 0,
     inited: false,
     down: false,
     bob: 0,
@@ -1003,11 +1054,17 @@ export function createGameScene(container, level) {
       state.toolZ = st.pointer.z;
       state.inited = true;
     }
+    const prevToolX = state.toolX;
+    const prevToolZ = state.toolZ;
     if (st.pointer) {
       const k = 1 - Math.exp(-dt * 22);
       state.toolX += (st.pointer.x - state.toolX) * k;
       state.toolZ += (st.pointer.z - state.toolZ) * k;
     }
+    // 工具速度：指针可能被瞬移，夹一下免得一下把道具打飞
+    const invDt = dt > 1e-4 ? 1 / dt : 0;
+    state.toolVX = Math.max(-6, Math.min(6, (state.toolX - prevToolX) * invDt));
+    state.toolVZ = Math.max(-6, Math.min(6, (state.toolZ - prevToolZ) * invDt));
     state.down = !!st.down;
     state.bob += dt * 2.1;
 
@@ -1047,6 +1104,25 @@ export function createGameScene(container, level) {
       model.rotation.y = yaw;
       model.rotation.x += (targetTiltX - model.rotation.x) * k;
       model.rotation.z += (targetTiltZ - model.rotation.z) * k;
+
+      // ── 工具碰撞体 → 道具响应（issue #21） ─────────────────
+      // 工作端始终指向视野正前方（basis.fwd），机身在相机一侧（basis.back）。
+      const col = TOOL_COLLIDER[state.toolId] || TOOL_COLLIDER.brush;
+      const modelY = model.position.y;
+      const spheres = [];
+      for (const part of [col.head, col.body]) {
+        spheres.push(
+          makeSphere({
+            x: state.toolX + basis.fwd.x * part.dz,
+            y: Math.max(0.02, modelY + part.dy),
+            z: state.toolZ + basis.fwd.z * part.dz,
+            r: part.r,
+            vx: state.toolVX,
+            vz: state.toolVZ,
+          })
+        );
+      }
+      propPhysics.update(dt, spheres);
     }
 
     // 喷射锥形指示：只在喷雾工具时显示，颜色跟清洁剂，按下时更亮
@@ -1069,6 +1145,15 @@ export function createGameScene(container, level) {
     carpet.update(world);
     carpet.setTime(st.time || 0);
     carpet.setBrush(state.toolX, state.toolZ, state.down ? 1 : 0);
+
+    // 破损痕迹：道具脚下按损伤淡入
+    for (let i = 0; i < propPhysics.states.length; i++) {
+      const st2 = propPhysics.states[i];
+      const m = scuffMeshes[i];
+      m.material.opacity = Math.min(0.8, st2.damage * 0.9);
+      m.visible = st2.damage > 0.02;
+      m.position.set(st2.group.position.x, 0.004, st2.group.position.z);
+    }
 
     // 冲下的泥水在脚垫边缘 / 车厢地板上晕开（纯视觉，不计入判定）
     const runoffStrength = Math.min(1, (world.runoff || 0) / 45);
@@ -1108,6 +1193,12 @@ export function createGameScene(container, level) {
     for (const p of puddles) p.mesh.geometry.dispose();
     puddleMat.dispose();
     puddleTex.dispose();
+    for (const m of scuffMeshes) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
+    scuffMat.dispose();
+    scuffTex.dispose();
     props.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
@@ -1128,6 +1219,7 @@ export function createGameScene(container, level) {
     camera,
     scene,
     state,
+    propPhysics, // 道具的碰撞状态（调试 / 自动化测试用）
     orbitCamera,
     panCamera,
     zoomCamera,
