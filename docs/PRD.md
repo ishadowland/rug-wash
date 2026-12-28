@@ -209,6 +209,9 @@ HP 是地毯的物理抗性：喷清洁剂、刷洗（尤其对已干净的格�
 - HP 磨损来源（`src/sim/world.js` 的 `P.wearSpray / wearBrush / wearOver`）：喷雾、刷洗，以及对**已经干净的格子继续刷**（over-scrub）的额外磨损。
 - 更高清洁力 = 更快完成预处理/刷洗，但 HP 掉得更快；老羊毛（波斯）用爆炸盐代价很大（完美操作也会掉到很低的 HP）。
 - HUD 的 HP 条实时显示剩余 HP%；结算页满意度备注显示 HP 与扣分。
+  HUD 四条仪表（洁净 / 损伤 / 湿度 / HP）统一由 `src/render/hud.js` 的
+  `hudMeters()`（纯函数，可单测）+ `applyHud()`（写 DOM）负责；
+  HP 低于 70%（`HP_PENALTY_START`，开始扣满意度）时 HP 条与数字转为红色告警。
 - 爆炸盐对羊毛/老羊毛**不硬禁**（只是代价很高），需要硬限制可以提 issue。
 
 ### 4.0.1 泡沫形态与喷射反馈（issue #1 追加 / #10）
@@ -450,6 +453,7 @@ src/
     toolRig.js         工具朝向随相机旋转
     materials.js       程序化法线 / 粗糙度贴图 + 室内环境贴图
     propPhysics.js     工具与周边道具的碰撞交互
+    hud.js             HUD 四条仪表（洁净 / 损伤 / 湿度 / HP）的取值与 DOM 写入
   audio/audio.js       WebAudio 程序化音效
 tests/                 vitest 单测
 scripts/balance.mjs   难度平衡自动模拟（按关卡步骤跑）

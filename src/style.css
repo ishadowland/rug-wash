@@ -225,6 +225,9 @@ button { font-family: inherit; }
 .meter-bar i.damage { background: #C0392B; }
 .meter-bar i.wet { background: var(--blue); }
 .meter-bar i.hp { background: var(--green); }
+/* HP 低于 70%（开始扣满意度）→ 告警态，与计时器变红同一套语义 */
+.meter-bar i.hp.warn { background: #C0392B; }
+#val-hp.warn { color: #C0392B; }
 .meter-val { font-variant-numeric: tabular-nums; min-width: 30px; font-weight: 600; color: var(--ink); }
 .hud-actions { display: flex; gap: 8px; margin-left: auto; }
 
