@@ -32,7 +32,7 @@
 > 把 `foamKind` 这类低频量从每帧重写的 3 张纹理里拆出去、或降低上传分辨率，
 > 但这会牵动 `carpet.js` 的着色器与 issue #10 的泡沫形态渲染，属于独立一轮评估。
 
-### A2. 任务卡缩略图每次都重新绘制（MINOR，性能）
+### A2. 任务卡缩略图每次都重新绘制（MINOR，性能）—— ✅ 已修
 
 - `src/render/textures.js` 的 `renderCarpetPreview` 每次调用都新建一张 128×128 canvas
   并从零重绘纹样（`drawShag` 单次就要 9000 次 stroke）。
@@ -42,13 +42,22 @@
 `buildDirt` 7 关合计 **54 ms**（`car` 单关 **32 ms**，其余 6 关都在 3 ms 以内），纹样描边本身只有 ~5 ms。
 真正贵的是 `car` 关的泥沙/轮廓生成，不是 canvas 描边。
 
-**建议改法**（按收益排序）：
-1. 缓存 `buildDirt(level)` 的结果——它是纯函数（`dirt.js` 顶部注释已声明），
-   但返回的是 `Float32Array`，**缓存时必须返回副本或冻结约定**，否则调用方就地改写会污染缓存。
-2. 其次才是按 `style` 缓存 canvas pattern。
+**2026-12-29 定位到真正的根因**（比「缓存 buildDirt」更靠底层）：
+`buildDirt(car)` 的耗时几乎全部花在 `maskToMats()` → `cellInMats()` 上——
+它对**每一个网格格**都调一次 `cellInMat()`，而 `cellInMat()` 每次都重跑一遍
+`matOutline()` 的**贝塞尔倒角重采样**（12 个顶点 × 7 段采样）。
+汽车脚垫关卡 16384 格 × 3 块脚垫 → 上万次重采样，
+单是 `matOutline()` 就要 37.6 ms / 16384 次。
 
-> 风险提示：`src/render/textures.js` 与 `src/sim/dirt.js` 都在「安全区」清单里，
-> 但 `src/sim/dirt.js` 的返回值被 `world.js` 直接 `set()` 进网格，共享同一份数组要格外小心。
+→ 已修：轮廓与区域都做了缓存（见 §E），`car` 关 `buildDirt` **28.5 ms → 6.7 ms**（快 4.3×），
+7 关合计 54 ms → 29 ms。
+
+> 原先的备选方案「缓存 `buildDirt(level)` 的结果」**没有采用**：
+> 它返回的是 `Float32Array`，而 `world.js` 会 `set()` 进网格、`textures.js` 直接读，
+> 要缓存就得返回副本或加冻结约定，徒增耦合；
+> 而缓存轮廓本身是**纯几何计算**、无副作用，缓存它更安全也更彻底。
+
+> 剩余可做（未做，收益小）：按 `style` 缓存 canvas pattern（纹样描边 ~5 ms）。
 
 ### A3. 粒子数组用 `shift()` 出队（MINOR，性能）
 
@@ -133,6 +142,17 @@
 
 ## E. 已确认并修复
 
+- [x] **A2：脚垫轮廓逐格重算（`matOutline()` 的贝塞尔倒角被跑了上万次）**
+  → 2026-12-29 修：根因是 `cellInMat()` 每判定一格就重跑一遍 `matOutline()` 的
+  贝塞尔倒角重采样（汽车脚垫关卡 16384 格 × 3 块脚垫 → 上万次，`matOutline()` 单价 37.6 ms/16384 次）。
+  → `src/sim/mats.js` 加两层缓存：轮廓按（外形名 + 长宽比 + 内缩量）缓存，
+  区域按 level 对象身份（WeakMap）缓存；`cellInMat()` / `cellInMats()` 走内部只读版本。
+  对外的 `matOutline()` / `matRegions()` **仍返回新数组/新对象**，调用方随意改都不会污染缓存。
+  → 实测 `car` 关 `buildDirt` **28.5 ms → 6.7 ms**（4.3×），7 关合计 54 ms → 29 ms。
+  → 补 `tests/matsCache.test.js`（10 条）：缓存命中与未命中结果一致、缓存不互相污染、
+  不同长宽比不串用轮廓、逐格判定与逐格重算逐格相同。
+  → **行为零变化**：7 关 `buildDirt` 输出（dust/stain/mud/pawMask）与改动前**逐位相同**；
+  `node scripts/balance.mjs 70` 输出**逐字节相同**；3D 轮廓与缩略图像素校验和也相同。
 - [x] **文档漂移（D 段全部条目）**
   → 2026-12-28 回写：PRD §3.4 三条步骤阈值改为直接引用 `P` 常量（12% / 0.35 / 1.5%+0.03+已抽水）；
   §5 的 `D0` / `D(t)` 补上 `mud`（汽车脚垫关卡，issue #2）；

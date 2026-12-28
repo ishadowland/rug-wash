@@ -96,6 +96,31 @@ export function matRegions(level) {
  * @returns {{x: number, y: number}[]|null}
  */
 export function matOutline(mat, insetU = 0) {
+  const cached = cachedOutline(mat, insetU);
+  if (!cached) return null;
+  // 对外仍返回**新数组**：调用方（render 层）可以随意改，不会污染缓存
+  return cached.map((p) => ({ x: p.x, y: p.y }));
+}
+
+/**
+ * 轮廓缓存：轮廓只由（外形 / 长宽比 / 内缩量）决定，与具体格子无关。
+ *
+ * 之前每次 cellInMat 都要重新跑一遍贝塞尔倒角重采样，
+ * 而汽车脚垫关卡有 128×128 = 16384 格 × 3 块脚垫 → 上万次重采样，
+ * 实测占 buildDirt 的全部耗时（KNOWN_ISSUES A2）。
+ */
+const outlineCache = new Map();
+
+/** 轮廓的缓存键：外形名 + 长宽比 + 内缩量 */
+function outlineKey(mat, insetU) {
+  const ar = mat.h / Math.max(1, mat.w);
+  return `${mat.shape}|${ar.toFixed(6)}|${insetU}`;
+}
+
+/**
+ * 内部取轮廓（**共享数组，只读**）：给逐格判定的热路径用，避免每次都复制。
+ */
+function cachedOutline(mat, insetU = 0) {
   if (!mat || !mat.shape) return null;
   let def = SHAPES[mat.shape];
   if (!def && mat.shape === 'front-right') {
@@ -108,11 +133,17 @@ export function matOutline(mat, insetU = 0) {
   }
   if (!def) return null;
 
+  const key = outlineKey(mat, insetU);
+  const hit = outlineCache.get(key);
+  if (hit) return hit;
+
   const ar = mat.h / Math.max(1, mat.w); // 长 / 宽
   const phys = def.points().map(([u, t]) => [u, t * ar]); // 物理空间：x 与 y 同量纲
   let poly = roundPoly(phys, def.radii);
   if (insetU > 0) poly = offsetPolygon(poly, insetU);
-  return poly.map((p) => ({ x: p.x, y: p.y / ar }));
+  const out = poly.map((p) => ({ x: p.x, y: p.y / ar }));
+  outlineCache.set(key, out);
+  return out;
 }
 
 /**
@@ -138,16 +169,34 @@ export function matLocalToGrid(mat, u, t) {
 export function cellInMat(mat, gx, gy) {
   if (!mat) return true;
   if (gx < mat.gx0 || gx >= mat.gx1 || gy < mat.gy0 || gy >= mat.gy1) return false;
-  const outline = matOutline(mat);
+  const outline = cachedOutline(mat);
   if (!outline) return true;
   const u = (gx + 0.5 - mat.gx0) / Math.max(1, mat.w);
   const t = (gy + 0.5 - mat.gy0) / Math.max(1, mat.h);
   return pointInPolygon(outline, u, t);
 }
 
+/**
+ * 脚垫区域缓存：level.mats 是静态配置，按 level 对象身份缓存换算结果，
+ * 免得逐格判定时反复重新分配数组与对象（KNOWN_ISSUES A2）。
+ *
+ * 返回的是**内部只读**数组；对外的 matRegions() 仍然每次返回新数组。
+ */
+const regionsCache = new WeakMap();
+
+/** 内部取区域（共享数组，只读） */
+function cachedRegions(level) {
+  if (!level || typeof level !== 'object') return [];
+  const hit = regionsCache.get(level);
+  if (hit) return hit;
+  const regions = matRegions(level);
+  regionsCache.set(level, regions);
+  return regions;
+}
+
 /** 某个网格格是否落在任意一块脚垫上（缝隙里的格子不算） */
 export function cellInMats(level, gx, gy) {
-  const mats = matRegions(level);
+  const mats = cachedRegions(level);
   if (mats.length === 0) return true; // 没有分块 = 整张毯子
   for (const m of mats) {
     if (cellInMat(m, gx, gy)) return true;
