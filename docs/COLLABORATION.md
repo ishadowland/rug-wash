@@ -162,7 +162,7 @@ CI / 文档 / 规范        ← 任何时候可合，不依赖别人
 | 分支 | Issue | 负责方 | 状态 | 主要改动文件 |
 |---|---|---|---|---|
 | `fix/prop-fall-ground-clipping` | `#21` | MCode | ✅ 已合入 `main`（PR #23，`c587e94`），已上线 sanfine.art/weegames | `src/render/propPhysics.js`、`tests/propPhysics.test.js` |
-| `fix/issue-24-cat-paw-prints` | `#24` | MCode | 🟡 本 PR | `src/sim/pawTrail.js`（新）、`src/sim/dirt.js`、`src/render/{textures,carpet}.js`、`tests/pawTrail.test.js`（新）、`docs/PRD.md` |
+| `fix/issue-24-cat-paw-prints` | `#24` | MCode | ✅ 已合入 `main`（PR #25，`3f3f491`），已上线 sanfine.art/weegames | `src/sim/pawTrail.js`（新）、`src/sim/dirt.js`、`src/render/{textures,carpet}.js`、`tests/pawTrail.test.js`（新）、`docs/PRD.md` |
 | `feat/render-style-realism` | `#19` | MCode | ✅ 已合入 `main`（PR #20，`994bfba`），已上线 sanfine.art/weegames | `src/render/materials.js`（新）、`src/render/{scene,carpet}.js`、`index.html`、`src/style.css`、`docs/RENDER_STYLE.md`（新） |
 | `feat/prop-collision-interaction` | `#21` | MCode | ✅ 已合入 `main`（PR #22，`b37b418`），已上线 sanfine.art/weegames | `src/render/propPhysics.js`（新）、`src/render/{scene,materials}.js`、`tests/propPhysics.test.js`（新） |
 | `fix/issue-10-spray-foam` | `#10`（含 `#1` 泡沫追加） | Gitncoding | 🟡 PR 待审 | `src/sim/{detergents,world}.js`、`src/render/{carpet,particles,scene,textures}.js`、`tests/foam.test.js`（新）、`docs/{PRD,ART,COLLABORATION}.md` |
