@@ -3,8 +3,9 @@
  * 全部本地生成，不依赖任何外部图片（见 docs/ART.md）。
  */
 import { GRID } from '../sim/levels.js';
-import { buildDirt } from '../sim/dirt.js';
+import { buildDirt, PET_STAINS, STAIN_MASK_INNER, STAIN_MASK_OUTER } from '../sim/dirt.js';
 import { matRegions, matOutline } from '../sim/mats.js';
+import { pawTrailsForLevel, pawMaskGrid, pawPadOutline, PAW_TOES } from '../sim/pawTrail.js';
 
 function rngFrom(seed) {
   let a = seed | 0;
@@ -767,8 +768,72 @@ export function drawPattern(ctx, w, h, style, opts = {}) {
   ctx.restore();
 }
 
-/** 256×256 灰度噪声（shader 里做纤维颗粒/泡泡） */
-export function makeNoiseCanvas(size = 256) {
+/**
+ * 猫爪印遮罩（issue #24）。
+ *
+ * 画布的**像素长宽比必须等于关卡比例**（2.0×1.4 m 的毯子不能画成正方形，
+ * 否则爪印会被拉扁）；采样用的是网格 UV（v = 0 是靠近相机的一边），
+ * 所以画布下方 = 近处。
+ *
+ * 形状完全程序化：主掌垫（后缘三瓣、前缘两瓣）+ 四个弧形趾垫，无爪痕。
+ */
+export function makePawMaskCanvas(level, pxPerM = 512) {
+  const size = level.size;
+  const layout = pawTrailsForLevel(level);
+  const W = Math.max(16, Math.round(size.w * pxPerM));
+  const H = Math.max(16, Math.round(size.h * pxPerM));
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  // 淡渍：径向渐变（中心实、边缘化开），和 sim 里的 blob 同一个形状规则
+  const cellW = size.w / GRID;
+  const cellH = size.h / GRID;
+  for (const s of PET_STAINS) {
+    const cx = s.gx * cellW;
+    const cy = s.gy * cellH;
+    const rin = s.r * STAIN_MASK_INNER;
+    const rout = s.r * STAIN_MASK_OUTER;
+    ctx.save();
+    ctx.translate(cx * pxPerM, (size.h - cy) * pxPerM);
+    ctx.scale(rin * cellW * pxPerM, rin * cellH * pxPerM);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rout / rin);
+    g.addColorStop(0, '#fff');
+    g.addColorStop(1, '#000');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rout / rin, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 猫爪印：主掌垫（后缘三瓣、前缘两瓣）+ 四个弧形趾垫，无爪痕
+  ctx.fillStyle = '#fff';
+  const pad = pawPadOutline(72);
+  for (const p of layout) {
+    ctx.save();
+    // 画布 y 向下 = 足迹系的 y 反向；角度同样取反
+    ctx.translate(p.x * pxPerM, (size.h - p.y) * pxPerM);
+    ctx.rotate(-p.angle);
+    ctx.beginPath();
+    ctx.moveTo(pad[0].x * pxPerM, pad[0].y * pxPerM);
+    for (let i = 1; i < pad.length; i++) ctx.lineTo(pad[i].x * pxPerM, pad[i].y * pxPerM);
+    ctx.closePath();
+    ctx.fill();
+    for (const t of PAW_TOES) {
+      ctx.beginPath();
+      ctx.ellipse(t.x * pxPerM, t.y * pxPerM, t.rx * pxPerM, t.ry * pxPerM, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  return c;
+}
+
+/** 256×256 灰度噪声（shader 里做纤维颗粒/泡泡） */export function makeNoiseCanvas(size = 256) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const ctx = c.getContext('2d');
@@ -837,6 +902,8 @@ export function drawStateOverlay(ctx, w, h, a, palette = LIGHT_PALETTE, region =
       const foam = a.foam ? a.foam[i] : 0;
       const foamKind = a.foamKind ? a.foamKind[i] : 1;
       const mud = a.mud ? a.mud[i] : 0;
+      // 猫爪印：stain 通道只放爪印，按遮罩裁出爪形（issue #24）
+      const pm = a.pawMask ? a.pawMask[i] : 1;
       let rr = 0;
       let gg = 0;
       let bb = 0;
@@ -858,7 +925,7 @@ export function drawStateOverlay(ctx, w, h, a, palette = LIGHT_PALETTE, region =
         (st0[0] + (st1[0] - st0[0]) * loosen) * 255,
         (st0[1] + (st1[1] - st0[1]) * loosen) * 255,
         (st0[2] + (st1[2] - st0[2]) * loosen) * 255,
-        clamp01(stain * 0.86)
+        clamp01(stain * 0.86 * pm)
       );
       over(palette.susp[0] * 255, palette.susp[1] * 255, palette.susp[2] * 255, clamp01(susp * 0.7));
       over(palette.mud[0] * 255, palette.mud[1] * 255, palette.mud[2] * 255, clamp01(mud * 0.92));
@@ -907,7 +974,11 @@ export function renderCarpetPreview(canvas, level, world = null) {
     };
   } else {
     const d = buildDirt(level);
-    arrays = { dust: d.dust, stain: d.stain, mud: d.mud };
+    arrays = { dust: d.dust, stain: d.stain, mud: d.mud, pawMask: d.pawMask };
+  }
+  // 清洁途中也要保持爪形（issue #24）：脏多了遮罩裁不准，就自己再算一份
+  if (!arrays.pawMask && level.id === 'pet') {
+    arrays.pawMask = pawMaskGrid(level.size, pawTrailsForLevel(level));
   }
 
   const mats = matRegions(level);
