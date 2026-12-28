@@ -161,6 +161,7 @@ CI / 文档 / 规范        ← 任何时候可合，不依赖别人
 
 | 分支 | Issue | 负责方 | 状态 | 主要改动文件 |
 |---|---|---|---|---|
+| `fix/issue-1-hud-hp-meter` | `#1` | Gitncoding | 🟡 PR 待开 | `src/render/hud.js`（新）、`src/main.js`、`src/style.css`、`tests/hud.test.js`（新）、`docs/PRD.md` |
 | `docs/prd-readme-drift-sync` | —（KNOWN_ISSUES D/C1） | Gitncoding | ✅ 已合入 `main`（PR #26，`7107db1`），已上线 sanfine.art/weegames | `docs/{PRD,KNOWN_ISSUES,COLLABORATION}.md`、`README.md`、`scripts/balanceArgs.mjs`（新）、`scripts/balance.mjs`、`tests/balanceArgs.test.js`（新） |
 | `perf/mat-outline-cache` | —（KNOWN_ISSUES A2） | Gitncoding | ✅ 已合入 `main`（PR #27，`2025fa2`），已上线 sanfine.art/weegames | `src/sim/mats.js`、`tests/matsCache.test.js`（新）、`docs/KNOWN_ISSUES.md` |
 | `fix/prop-fall-ground-clipping` | `#21` | MCode | ✅ 已合入 `main`（PR #23，`c587e94`），已上线 sanfine.art/weegames | `src/render/propPhysics.js`、`tests/propPhysics.test.js` |

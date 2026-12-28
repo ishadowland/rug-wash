@@ -142,6 +142,24 @@
 
 ## E. 已确认并修复
 
+- [x] **HUD 的 HP 条「画了但没人写」——HP 永远是初始的 100%**（issue #1）
+  → 2026-12-29 修：`index.html` 里一直有 `#bar-hp` / `#val-hp` 两个元素，
+  PRD §4.0「HUD 的 HP 条实时显示剩余 HP%」与 §8 验收标准「HUD 显示 HP」也都写了，
+  但 `src/main.js` 的 `updateHud()` 只写洁净 / 损伤 / 湿度三条，
+  **`src/` 下没有任何一处引用过 HP 那两个 id** → HUD 上的 HP 永远停在初始值 100%，
+  玩家把地毯磨成什么样都看不见（只有结算页的备注里有 HP）。
+  真实浏览器实测确认：波斯关用爆炸盐猛刷后 sim 层 hp 78.5/80（ratio 0.981），
+  HUD 仍显示 100% 且 `#bar-hp` 的 `style.width` 为空串。
+  → 新增 `src/render/hud.js`：`hudMeters()`（纯函数，取值 + 告警判定）
+  与 `applyHud()`（写 DOM）；`main.js` 的 `updateHud()` 改为统一调 `applyHud(hudMeters(s))`。
+  → HP 低于 `HP_PENALTY_START`（70%，开始扣满意度）时，HP 条与数字转为红色告警
+  （`src/style.css` 新增 `.meter-bar i.hp.warn` / `#val-hp.warn`）。
+  → 补 `tests/hud.test.js`（13 条）：HP 写入 / 满格 / 告警阈值 / 告警可撤销 /
+  夹紧 / 缺失容错 / 其余三条仪表不回归，外加一条**契约测试**——
+  核对 `index.html` 里 8 个仪表元素在 `src/` 下都有引用，防止「画了但没人写」再犯。
+  → 实测：磨损后 HUD 从 100% → 98%（与 sim 的 ratio 0.981 一致），HP 归零时显示红色 0%，
+  复位后回到 100% 且红色撤销。`npm test` 223/223 通过，`npm run build` 通过，
+  `node scripts/balance.mjs 70` 输出与 main 逐字节相同（未动任何数值）。
 - [x] **A2：脚垫轮廓逐格重算（`matOutline()` 的贝塞尔倒角被跑了上万次）**
   → 2026-12-29 修：根因是 `cellInMat()` 每判定一格就重跑一遍 `matOutline()` 的
   贝塞尔倒角重采样（汽车脚垫关卡 16384 格 × 3 块脚垫 → 上万次，`matOutline()` 单价 37.6 ms/16384 次）。

@@ -11,6 +11,7 @@ import { computeScore, commentFor } from './sim/scoring.js';
 import { loadState, saveState, recordResult, bestFor } from './sim/storage.js';
 import { renderCarpetPreview } from './render/textures.js';
 import { createGameScene } from './render/scene.js';
+import { hudMeters, applyHud } from './render/hud.js';
 import { AudioEngine } from './audio/audio.js';
 
 const N = GRID;
@@ -254,15 +255,10 @@ function updateHud() {
   $('#hud-timer').textContent = fmtTime(state.timeLeft);
   $('#hud-timer').classList.toggle('warn', state.timeLeft <= 60);
 
-  const clean = Math.round(s.cleanRatio * 100);
-  const dmg = Math.round(Math.min(1, s.damageAvg) * 100);
-  const wet = Math.round(s.wetAvg * 100);
-  $('#val-clean').textContent = `${clean}%`;
-  $('#val-damage').textContent = `${dmg}%`;
-  $('#val-wet').textContent = `${wet}%`;
-  $('#bar-clean').style.width = `${clean}%`;
-  $('#bar-damage').style.width = `${dmg}%`;
-  $('#bar-wet').style.width = `${wet}%`;
+  // 四条仪表（洁净 / 损伤 / 湿度 / HP）统一由 render/hud.js 写入。
+  // HP 条（issue #1）：此前 index.html 里有 #bar-hp / #val-hp，却从没有代码写过它们，
+  // 导致 HUD 上 HP 永远是初始的 100%，玩家看不到自己把地毯磨成了什么样。
+  applyHud(hudMeters(s));
 
   updateStepsUI(world);
 
