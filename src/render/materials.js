@@ -142,6 +142,44 @@ export function makeSurfaceMaps({
   return { normalMap, roughnessMap };
 }
 
+
+/**
+ * 破损痕迹贴图：地面上的一小片碎屑/刮痕（道具被撞坏时显示）。
+ */
+export function makeScuffTexture() {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  const rnd = mulberry32(31);
+  // 一片不规则的碎屑
+  for (let i = 0; i < 26; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = Math.pow(rnd(), 0.7) * size * 0.42;
+    const x = size / 2 + Math.cos(a) * r;
+    const y = size / 2 + Math.sin(a) * r;
+    const rr = 2 + rnd() * 7;
+    ctx.fillStyle = `rgba(60, 46, 34, ${0.1 + rnd() * 0.22})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rr, rr * (0.5 + rnd() * 0.7), rnd() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 几道刮痕
+  ctx.strokeStyle = 'rgba(40, 30, 22, 0.3)';
+  for (let i = 0; i < 5; i++) {
+    const a = rnd() * Math.PI;
+    ctx.lineWidth = 1 + rnd() * 2;
+    const r0 = size * (0.1 + rnd() * 0.2);
+    ctx.beginPath();
+    ctx.moveTo(size / 2 + Math.cos(a) * r0, size / 2 + Math.sin(a) * r0);
+    ctx.lineTo(size / 2 - Math.cos(a) * r0 * 0.6, size / 2 - Math.sin(a) * r0 * 0.6);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * 共享的程序化表面细节贴图（生成一次，全场景复用）。
  * 贴图本身可平铺，各材质用 clone 调整自己的 repeat。
