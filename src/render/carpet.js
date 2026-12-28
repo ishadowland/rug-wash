@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { GRID } from '../sim/levels.js';
 import { matOutline, matRegions, matWorldRect, matLocalToGrid } from '../sim/mats.js';
-import { drawPattern, makeNoiseCanvas, dirtPalette } from './textures.js';
+import { drawPattern, makeNoiseCanvas, dirtPalette, makePawMaskCanvas } from './textures.js';
 
 const VERT = /* glsl */ `
   uniform vec3 uBrush; // 本地坐标 x, y, 强度
@@ -40,6 +40,8 @@ const FRAG = /* glsl */ `
   uniform sampler2D uTexB;
   uniform sampler2D uTexC;
   uniform sampler2D uNoise;
+  uniform sampler2D uPaw; // 猫爪印遮罩（白 = 有泥爪印）
+  uniform float uPawOn;   // 0 = 不是宠物关卡，完全不影响原有观感
   uniform float uTime;
   uniform vec3 uDust;
   uniform vec3 uStain0;
@@ -83,7 +85,11 @@ const FRAG = /* glsl */ `
 
     col = mix(col, uDust, clamp(dust * 0.70, 0.0, 1.0));
     vec3 stainCol = mix(uStain0, uStain1, clamp(loosen, 0.0, 1.0));
-    col = mix(col, stainCol, clamp(stain * 0.92, 0.0, 1.0));
+    // 猫爪印（issue #24）：sim 层的污渍只是粗粒泥块，真正的爪形由遮罩纹理给出。
+    // 遮罩里的噪声让印边不那么规整——泥印不会是个几何图形。
+    float pawRaw = texture2D(uPaw, vUv).r;
+    float paw = mix(1.0, pawRaw * (0.84 + 0.30 * texture2D(uNoise, vUv * 2.0).r), uPawOn);
+    col = mix(col, stainCol, clamp(stain * 0.92 * paw, 0.0, 1.0));
     col = mix(col, uSusp, clamp(susp * 0.80, 0.0, 1.0));
 
     col *= 1.0 - wet * 0.42;
@@ -301,6 +307,26 @@ export function createCarpet(level) {
   noiseTex.minFilter = THREE.LinearFilter;
   noiseTex.magFilter = THREE.LinearFilter;
 
+  // 猫爪印遮罩（issue #24）：只有宠物乐园用得上；别的关卡给一张 1×1 白图，
+  // uPawOn = 0 时完全不参与计算，观感与改动前一致。
+  const usePaw = level.id === 'pet';
+  let pawTex;
+  if (usePaw) {
+    pawTex = new THREE.CanvasTexture(makePawMaskCanvas(level));
+    pawTex.colorSpace = THREE.NoColorSpace;
+    pawTex.minFilter = THREE.LinearMipmapLinearFilter;
+    pawTex.magFilter = THREE.LinearFilter;
+    pawTex.generateMipmaps = true;
+    pawTex.anisotropy = 8;
+  } else {
+    pawTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+    pawTex.minFilter = THREE.LinearFilter;
+    pawTex.magFilter = THREE.LinearFilter;
+    pawTex.generateMipmaps = false;
+    pawTex.needsUpdate = true;
+  }
+  pawTex.wrapS = pawTex.wrapT = THREE.ClampToEdgeWrapping;
+
   const pal = dirtPalette(level);
   const meshes = [];
   const pickMeshes = []; // 只有毯面参与射线拾取（垫体侧壁的 uv 没有意义）
@@ -342,6 +368,8 @@ export function createCarpet(level) {
       uTexB: { value: texB },
       uTexC: { value: texC },
       uNoise: { value: noiseTex },
+      uPaw: { value: pawTex },
+      uPawOn: { value: usePaw ? 1 : 0 },
       uTime: { value: 0 },
       uBrush: { value: new THREE.Vector3(99, 99, 0) },
       uDust: { value: new THREE.Vector3(...pal.dust) },
@@ -486,6 +514,7 @@ export function createCarpet(level) {
     texB.dispose();
     texC.dispose();
     noiseTex.dispose();
+    pawTex.dispose();
   }
 
   return {

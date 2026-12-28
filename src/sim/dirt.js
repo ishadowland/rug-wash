@@ -7,6 +7,7 @@
  */
 import { GRID } from './levels.js';
 import { matRegions, cellInMats } from './mats.js';
+import { pawTrailsForLevel, pawMaskGrid } from './pawTrail.js';
 
 function mulberry32(a) {
   return function () {
@@ -102,17 +103,6 @@ function addFootprint(arr, cx, cy, scale, angle, amt) {
   addEllipse(arr, cx + Math.sin(angle) * scale * 1.05, cy + Math.cos(angle) * scale * 1.05, scale * 0.3, scale * 0.36, angle, amt * 0.9);
 }
 
-/** 爪印：掌垫 + 四个脚趾 */
-function addPaw(arr, cx, cy, scale, angle, amt) {
-  addEllipse(arr, cx, cy, scale * 0.62, scale * 0.5, angle, amt);
-  for (let k = 0; k < 4; k++) {
-    const a = angle + (-0.65 + k * 0.43);
-    const px = cx + Math.sin(a) * scale * 1.05;
-    const py = cy - Math.cos(a) * scale * 0.95;
-    addEllipse(arr, px, py, scale * 0.2, scale * 0.26, angle, amt * 0.95);
-  }
-}
-
 /** 随机小溅点 */
 function addSplatter(arr, cx, cy, spread, count, rng, amt) {
   for (let i = 0; i < count; i++) {
@@ -145,6 +135,42 @@ function addMudLayer(mud, m, base, rng) {
   }
 }
 
+/**
+ * 宠物乐园散落的淡渍（网格坐标 + 半径（格）+ 浓度）。
+ * sim 放污渍、渲染层画遮罩、缩略图裁形状，三处共用这一份定义。
+ */
+export const PET_STAINS = [
+  { gx: 42, gy: 70, r: 18, amt: 0.6 },
+  { gx: 88, gy: 48, r: 14, amt: 0.55 },
+  { gx: 104, gy: 100, r: 10, amt: 0.5 },
+  { gx: 22, gy: 108, r: 8, amt: 0.4 },
+];
+
+/**
+ * 淡渍的形状遮罩（网格）：中心为 1，到 1.45r 处淡出为 0。
+ * 渲染层的径向渐变用同样的两个半径，缩略图与 3D 才对得上。
+ */
+export const STAIN_MASK_INNER = 0.5;
+export const STAIN_MASK_OUTER = 1.45;
+
+function addStainMaskBlob(mask, s) {
+  const x0 = Math.max(0, Math.floor(s.gx - s.r * STAIN_MASK_OUTER) - 1);
+  const x1 = Math.min(GRID - 1, Math.ceil(s.gx + s.r * STAIN_MASK_OUTER) + 1);
+  const y0 = Math.max(0, Math.floor(s.gy - s.r * STAIN_MASK_OUTER) - 1);
+  const y1 = Math.min(GRID - 1, Math.ceil(s.gy + s.r * STAIN_MASK_OUTER) + 1);
+  const rin = s.r * STAIN_MASK_INNER;
+  const rout = s.r * STAIN_MASK_OUTER;
+  for (let gy = y0; gy <= y1; gy++) {
+    for (let gx = x0; gx <= x1; gx++) {
+      const d = Math.hypot(gx + 0.5 - s.gx, gy + 0.5 - s.gy);
+      if (d >= rout) continue;
+      const v = d <= rin ? 1 : 1 - (d - rin) / (rout - rin);
+      const i = gy * GRID + gx;
+      if (v > mask[i]) mask[i] = v;
+    }
+  }
+}
+
 /** 只保留脚垫上的污渍，脚垫之间的缝隙是干净的车厢地板 */
 function maskToMats(arr, level) {
   const mats = matRegions(level);
@@ -161,6 +187,8 @@ export function buildDirt(level) {
   const dust = new Float32Array(GRID * GRID);
   const stain = new Float32Array(GRID * GRID);
   const mud = new Float32Array(GRID * GRID);
+  /** 爪印覆盖度（只有宠物乐园有）：缩略图裁形状用 */
+  let pawMask = null;
 
   switch (level.id) {
     case 'entrance': {
@@ -193,14 +221,21 @@ export function buildDirt(level) {
     }
     case 'pet': {
       addDustBase(dust, 0.36, rng, 0.3);
-      // 一串泥爪印，从左上走到右下
-      for (let k = 0; k < 5; k++) {
-        addPaw(stain, 18 + k * 20, 28 + k * 15, 11, 0.45, 0.72);
+      // 散落的淡渍（老泥点）：sim 与渲染遮罩共用同一份定义，
+      // 否则渲染层会把 stain 裁成爪形时把这几块一起裁掉。
+      for (const s of PET_STAINS) addBlob(stain, s.gx, s.gy, s.r, s.amt, rng, { irregular: 0.35 });
+      // 泥爪印：形态 / 朝向 / 步态按真实家猫足迹排布（issue #24）
+      const layout = pawTrailsForLevel(level);
+      const paws = pawMaskGrid(level.size, layout);
+      for (let i = 0; i < paws.length; i++) {
+        if (paws[i] > 0.01) stain[i] = Math.min(1, Math.max(stain[i], paws[i] * 0.82));
       }
-      addBlob(stain, 42, 70, 18, 0.6, rng, { irregular: 0.4 });
-      addBlob(stain, 88, 48, 14, 0.55, rng, { irregular: 0.35 });
-      addBlob(stain, 104, 100, 10, 0.5, rng);
-      addBlob(stain, 22, 108, 8, 0.4, rng);
+      // 缩略图用的形状遮罩 = 爪印 ∪ 淡渍
+      pawMask = new Float32Array(GRID * GRID);
+      for (const s of PET_STAINS) addStainMaskBlob(pawMask, s);
+      for (let i = 0; i < paws.length; i++) {
+        if (paws[i] > pawMask[i]) pawMask[i] = paws[i];
+      }
       break;
     }
     case 'persian': {
@@ -257,5 +292,5 @@ export function buildDirt(level) {
       break;
     }
   }
-  return { dust, stain, mud };
+  return { dust, stain, mud, pawMask };
 }
