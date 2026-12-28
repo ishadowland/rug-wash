@@ -162,7 +162,7 @@ CI / 文档 / 规范        ← 任何时候可合，不依赖别人
 | 分支 | Issue | 负责方 | 状态 | 主要改动文件 |
 |---|---|---|---|---|
 | `docs/prd-readme-drift-sync` | —（KNOWN_ISSUES D/C1） | Gitncoding | ✅ 已合入 `main`（PR #26，`7107db1`），已上线 sanfine.art/weegames | `docs/{PRD,KNOWN_ISSUES,COLLABORATION}.md`、`README.md`、`scripts/balanceArgs.mjs`（新）、`scripts/balance.mjs`、`tests/balanceArgs.test.js`（新） |
-| `perf/mat-outline-cache` | —（KNOWN_ISSUES A2） | Gitncoding | 🟡 本 PR | `src/sim/mats.js`、`tests/matsCache.test.js`（新）、`docs/KNOWN_ISSUES.md` |
+| `perf/mat-outline-cache` | —（KNOWN_ISSUES A2） | Gitncoding | ✅ 已合入 `main`（PR #27，`2025fa2`），已上线 sanfine.art/weegames | `src/sim/mats.js`、`tests/matsCache.test.js`（新）、`docs/KNOWN_ISSUES.md` |
 | `fix/prop-fall-ground-clipping` | `#21` | MCode | ✅ 已合入 `main`（PR #23，`c587e94`），已上线 sanfine.art/weegames | `src/render/propPhysics.js`、`tests/propPhysics.test.js` |
 | `fix/issue-24-cat-paw-prints` | `#24` | MCode | ✅ 已合入 `main`（PR #25，`3f3f491`），已上线 sanfine.art/weegames | `src/sim/pawTrail.js`（新）、`src/sim/dirt.js`、`src/render/{textures,carpet}.js`、`tests/pawTrail.test.js`（新）、`docs/PRD.md` |
 | `feat/render-style-realism` | `#19` | MCode | ✅ 已合入 `main`（PR #20，`994bfba`），已上线 sanfine.art/weegames | `src/render/materials.js`（新）、`src/render/{scene,carpet}.js`、`index.html`、`src/style.css`、`docs/RENDER_STYLE.md`（新） |
