@@ -115,16 +115,34 @@ const FRAG = /* glsl */ `
     float foamA = genA * kGe + orA * kOr + oxA * kOx;
     col = mix(col, foamCol, clamp(foamA, 0.0, 1.0));
 
-    vec3 N = normalize(vec3((grain2 - 0.5) * 0.30, 1.0, (grain - 0.5) * 0.30));
+    // 绒毛法线：细纤维 + 顺着绒毛方向拉长的第二层噪声。
+    // 绒毛是**倒伏**的，不该是各向同性的颗粒——没有方向就没有材质。
+    float fib = texture2D(uNoise, vUv * 120.0 + vec2(0.21, 0.63)).r;
+    float fib2 = texture2D(uNoise, vUv * vec2(9.0, 46.0) + vec2(0.71, 0.13)).r;
+    vec3 N = normalize(vec3(
+      (grain2 - 0.5) * 0.40 + (fib - 0.5) * 0.30,
+      1.0,
+      (grain - 0.5) * 0.40 + (fib2 - 0.5) * 0.26
+    ));
     vec3 L = normalize(vec3(-0.45, 0.86, 0.38));
     float ndl = max(dot(N, L), 0.0);
-    col *= 0.72 + 0.36 * ndl;
-    col += vec3(0.06, 0.045, 0.02) * ndl;
+    // 留住暗部：光影层次比"到处刷亮"更接近真实
+    col *= 0.62 + 0.46 * ndl;
+    col += vec3(0.07, 0.052, 0.024) * ndl;
 
     vec3 V = normalize(cameraPosition - vWorld);
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 40.0) * (0.22 + wet * 0.9 + foam * 0.4);
     col += vec3(1.0, 0.97, 0.90) * spec * 0.35;
+
+    // 假窗户反射：绒面把环境里的窗光带反出来，湿区尤其明显
+    vec3 R = reflect(-V, N);
+    float win = smoothstep(0.15, 0.85, R.x * 0.5 + 0.5) * smoothstep(-0.35, 0.5, R.y);
+    col += vec3(0.62, 0.70, 0.82) * win * (0.05 + wet * 0.22);
+
+    // 边缘逆光：毯面的绒毛被侧光勾出来一点边
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    col += vec3(0.35, 0.30, 0.24) * rim * (0.22 + wet * 0.28);
 
     gl_FragColor = vec4(col, 1.0);
   }
