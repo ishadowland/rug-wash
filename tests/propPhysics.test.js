@@ -50,7 +50,7 @@ describe('prop physics: 慢推与快撞', () => {
     }
     expect(st.group.position.x).toBeGreaterThan(0.02); // 被推向远离工具的一侧
     expect(st.fallen).toBe(false);
-    expect(Math.hypot(st.tiltX, st.tiltZ)).toBeLessThan(PROP_PHYSICS.fallAngle);
+    expect(st.phi).toBeLessThan(PROP_PHYSICS.fallAngle);
     expect(st.damage).toBe(0);
   });
 
@@ -65,7 +65,7 @@ describe('prop physics: 慢推与快撞', () => {
       phys.update(1 / 60, [makeSphere({ x: -0.25 + i * 0.01, y: 0.05, z: 0, r: 0.1, vx: 5 })]);
     }
     expect(st.fallen).toBe(true);
-    expect(Math.hypot(st.tiltX, st.tiltZ)).toBeGreaterThan(1.0);
+    expect(st.phi).toBeGreaterThan(1.0);
   });
 
   it('损伤不会超过上限，reset 能把道具恢复原状', () => {
@@ -80,7 +80,7 @@ describe('prop physics: 慢推与快撞', () => {
     expect(st.damage).toBe(0);
     expect(st.fallen).toBe(false);
     expect(st.group.position.x).toBe(0);
-    expect(st.group.rotation.x).toBe(0);
+    expect(st.group.quaternion.angleTo(st.baseQuat)).toBeCloseTo(0, 4);
   });
 
   it('道具不会被推出太远（滑动上限）', () => {
@@ -91,5 +91,32 @@ describe('prop physics: 慢推与快撞', () => {
       phys.update(1 / 60, [makeSphere({ x: -0.25 + i * 0.01, y: 0.05, z: 0, r: 0.1, vx: 6 })]);
     }
     expect(Math.hypot(st.ox, st.oz)).toBeLessThanOrEqual(PROP_PHYSICS.maxSlide + 1e-6);
+  });
+});
+
+describe('prop physics: 倒下后不能陷进地板', () => {
+  it('躺平后道具的最低点仍在地板上', () => {
+    const def = makeProp({ x: 0, z: 0, radius: 0.2, height: 0.26, mass: 0.4 });
+    const phys = createPropPhysics([def]);
+    const st = phys.states[0];
+    // 快速撞倒
+    for (let i = 0; i < 90; i++) {
+      phys.update(1 / 60, [makeSphere({ x: -0.25 + i * 0.01, y: 0.05, z: 0, r: 0.1, vx: 5 })]);
+    }
+    expect(st.fallen).toBe(true);
+    // 世界包围盒的最低点必须贴在 y = 0，不能陷到地板以下
+    st.group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(st.group);
+    expect(box.min.y).toBeGreaterThan(-0.005);
+    expect(box.min.y).toBeLessThan(0.02);
+  });
+
+  it('站着的时候高度就是道具本身的高度', () => {
+    const def = makeProp({ x: 0, z: 0, radius: 0.2, height: 0.26 });
+    const phys = createPropPhysics([def]);
+    const st = phys.states[0];
+    phys.update(1 / 60, []);
+    expect(st.group.position.y).toBeCloseTo(0, 5);
+    expect(st.height).toBeCloseTo(0.26, 3);
   });
 });
