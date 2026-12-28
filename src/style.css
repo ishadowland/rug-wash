@@ -287,6 +287,42 @@ button { font-family: inherit; }
   user-select: none;
 }
 #stage-stack { position: absolute; inset: 0; }
+
+/* ── 胶片分级：微暗角 + 胶片颗粒 ─────────────────────────────
+   狄克斯给虚拟相机的第二课：补上真实胶片镜头的影调与光学质感。
+   放在 DOM 层做，不动 WebGL 渲染管线（地毯的 gamma 管线保持原样）。
+   z-index 低于按钮与提示条，所以只盖住画面本身。 */
+.film-grade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(128% 108% at 50% 42%,
+      rgba(0, 0, 0, 0) 44%,
+      rgba(40, 25, 12, 0.14) 76%,
+      rgba(26, 15, 7, 0.32) 100%);
+}
+.film-grade::after {
+  content: '';
+  position: absolute;
+  inset: -80px;
+  opacity: 0.055;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='180' height='180' filter='url(%23n)'/></svg>");
+  background-size: 180px 180px;
+  animation: film-grain 0.6s steps(4) infinite;
+}
+@keyframes film-grain {
+  0%   { transform: translate(0, 0); }
+  25%  { transform: translate(-14px, 9px); }
+  50%  { transform: translate(10px, -12px); }
+  75%  { transform: translate(-8px, -7px); }
+  100% { transform: translate(0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .film-grade::after { animation: none; }
+}
 #stage-stack canvas { display: block; width: 100%; height: 100%; cursor: none; touch-action: none; }
 
 /* 视角控制（issue #4）：重置按钮 + 操作提示 */
