@@ -19,6 +19,7 @@ import {
   resetCameraRig,
 } from './cameraRig.js';
 import { TOOL_FORWARD_Z, cameraBasis, toolYaw } from './toolRig.js';
+import { applySurfaceDetail, getSurfaceMaps, makeRoomEnvironment } from './materials.js';
 
 const N = GRID;
 const BASE_TARGET_Z = -0.02;
@@ -70,8 +71,22 @@ function makeWoodCanvas() {
   return c;
 }
 
+/**
+ * 道具的统一材质工厂。
+ *
+ * 关键点：**不再给所有表面一套写死的 roughness / metalness 常数**——
+ * 那样光线会在每个面上死板地摊回同样的一块白斑，看着就是塑料玩具。
+ * 这里额外挂上程序生成的法线与粗糙度贴图（与高度场同源），
+ * 让同一处起伏同时改变表面的颜色、起伏与反光。
+ * 用 `detail: false` 可以给某个面关掉（水面、发光体等不需要细节）。
+ */
 function std(color, opts = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.1, ...opts });
+  const { detail = true, repeat = 5, normalScale = 0.4, ...rest } = opts;
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.1, ...rest });
+  if (detail) {
+    applySurfaceDetail(mat, { maps: getSurfaceMaps(), repeat, normalScale });
+  }
+  return mat;
 }
 
 /**
@@ -182,11 +197,11 @@ function buildToolModels() {
     const g = new THREE.Group();
     const head = new THREE.Mesh(
       new THREE.BoxGeometry(0.42, 0.06, 0.16),
-      std(0x34526b, { roughness: 0.35, metalness: 0.35, transparent: true, opacity: 0.92 })
+      std(0x34526b, { roughness: 0.35, metalness: 0.35, transparent: true, opacity: 0.92, detail: false })
     );
     head.position.y = 0.09;
     head.castShadow = true;
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.035), std(0x9fd0e6, { roughness: 0.15, transparent: true, opacity: 0.85 }));
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.035), std(0x9fd0e6, { roughness: 0.15, transparent: true, opacity: 0.85, detail: false }));
     glass.position.set(0, 0.105, 0.065);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.018, 0.04), std(0x22313d, { metalness: 0.5 }));
     blade.position.set(0, 0.055, -0.085);
@@ -283,7 +298,7 @@ function buildProps(level) {
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.012, 8, 28), std(0x7d9aa5, { metalness: 0.5, roughness: 0.35 }));
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.26;
-  const waterMat = std(0x5c7f9a, { roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.9 });
+  const waterMat = std(0x5c7f9a, { roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.9, detail: false });
   const water = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.145, 0.22, 20), waterMat);
   water.position.y = 0.01;
   water.scale.y = 0.02;
@@ -342,16 +357,23 @@ export function createGameScene(container, level) {
   renderer.domElement.setAttribute('aria-label', '地毯清洁场景');
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#E7DBC8');
+  scene.background = new THREE.Color('#DFD0B8');
+  // 远景微微压暗，把空间拉开（也让画面不再是「一片亮」）
+  scene.fog = new THREE.Fog('#DFD0B8', 5.5, 17);
 
   const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 60);
 
-  const hemi = new THREE.HemisphereLight('#fff3df', '#7d6852', 0.95);
+  // ── 光照 ─────────────────────────────────────────────
+  // 好光影不是加灯，而是**先关掉到处补亮的假环境光，敢于留住阴影和暗部**。
+  // 原来半球光强度 0.95，把每个角落无差别刷亮 → 画面泛白发灰、材质像塑料。
+  // 现在只留一点点天光做底，主导权交给有方向的暖光 + 一盏冷补光做冷暖分离。
+  const hemi = new THREE.HemisphereLight('#cfe0ff', '#6b5847', 0.28);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight('#ffe7c2', 1.9);
+
+  const sun = new THREE.DirectionalLight('#ffe3b8', 2.35);
   sun.position.set(-2.4, 4.4, 2.0);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.left = -3.2;
   sun.shadow.camera.right = 3.2;
   sun.shadow.camera.top = 3.2;
@@ -359,7 +381,25 @@ export function createGameScene(container, level) {
   sun.shadow.camera.near = 0.5;
   sun.shadow.camera.far = 12;
   sun.shadow.bias = -0.0008;
+  sun.shadow.normalBias = 0.012;
   scene.add(sun);
+
+  // 冷色补光：对侧、不投影，制造冷暖反差（暗部因此有颜色，不是死黑）
+  const fill = new THREE.DirectionalLight('#9fc0ff', 0.42);
+  fill.position.set(3.6, 2.2, -2.8);
+  scene.add(fill);
+
+  // 地面反弹光：从下往上的暖弱光，避免物体底部死黑
+  const bounce = new THREE.DirectionalLight('#ffcb96', 0.2);
+  bounce.position.set(0.6, -1.4, 1.8);
+  scene.add(bounce);
+
+  // ── 环境反射 ─────────────────────────────────────────
+  // 平庸的照明下，再正确的材质也是休眠的；放进有明暗反差的环境里才醒得过来。
+  // 程序化生成一张「室内」环境贴图（窗户冷光 + 地面暖反弹），给光滑面提供空间反射。
+  const envMap = makeRoomEnvironment(renderer);
+  scene.environment = envMap;
+  scene.environmentIntensity = 0.5;
 
   // 木地板
   const woodTex = new THREE.CanvasTexture(makeWoodCanvas());
@@ -367,10 +407,10 @@ export function createGameScene(container, level) {
   woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
   woodTex.repeat.set(2.4, 2.4);
   woodTex.anisotropy = 4;
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(18, 18),
-    new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.86, metalness: 0.0 })
-  );
+  const floorMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.86, metalness: 0.0 });
+  // 木地板也要有微观起伏：否则它是一张贴图，不是一个被踩过的地面
+  applySurfaceDetail(floorMat, { maps: getSurfaceMaps(), repeat: 14, normalScale: 0.5 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
@@ -450,8 +490,12 @@ export function createGameScene(container, level) {
   }
   const puddleTex = new THREE.CanvasTexture(puddleCanvas);
   puddleTex.colorSpace = THREE.SRGBColorSpace;
-  const puddleMat = new THREE.MeshBasicMaterial({
+  // 水面要受光：不受光的色块一眼就假；改成光滑的标准材质后能反出环境
+  const puddleMat = new THREE.MeshStandardMaterial({
     map: puddleTex,
+    color: 0x6b5236,
+    roughness: 0.12,
+    metalness: 0.0,
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -1056,6 +1100,7 @@ export function createGameScene(container, level) {
     floor.geometry.dispose();
     floor.material.dispose();
     woodTex.dispose();
+    envMap.dispose();
     jetCone.geometry.dispose();
     jetRing.geometry.dispose();
     jetConeMat.dispose();
