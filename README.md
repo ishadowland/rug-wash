@@ -72,6 +72,7 @@ bash ops/deploy.sh             # 上传 /opt/weegames/ + nginx -t + reload + 线
 docs/PRD.md          产品需求文档（特性分解 / 关卡 / 玩法 / 计分 / UIUX / 验收）
 docs/ART.md          视觉、参考与音频设计
 docs/CARPET_ART.md   汽车脚垫的外形与纹样规格（issue #2，参考实物商品提取）
+docs/RENDER_STYLE.md 渲染风格方法论与落地记录（issue #19）
 docs/COLLABORATION.md 多 Agent 协作与合并规则（并行开发必读）
 docs/KNOWN_ISSUES.md 已定位但未修复的缺陷清单
 src/
@@ -81,6 +82,7 @@ src/
     world.js         128×128 网格模拟 + 步骤判定（P 常量是全部数值）
     levels.js        7 个关卡数据
     dirt.js          关卡初始污渍生成（灰尘/茶渍/爪印/酒渍/泥沙…）
+    pawTrail.js      猫爪印解剖结构 + 足迹线布局（issue #24）
     tools.js         工具元数据与半径（5 件基础 + 高压洗车机）
     mats.js          脚垫区域与外形（网格坐标 ↔ 世界坐标 + 轮廓多边形）
     steps.js         步骤表定义（默认 / 汽车脚垫）
@@ -93,8 +95,12 @@ src/
     carpet.js        地毯 ShaderMaterial + 三张状态 DataTexture + 多块脚垫 mesh
     scene.js         相机 / 灯光 / 木地板 / 道具 / 6 件工具 3D 模型
     particles.js     轻量粒子系统（灰尘/水雾/气泡/污水/气流/高压水柱）
+    cameraRig.js     视角轨道（缩放 / 旋转 / 平移）
+    toolRig.js       工具朝向随相机旋转
+    materials.js     程序化法线 / 粗糙度贴图 + 室内环境贴图
+    propPhysics.js   工具与周边道具的碰撞交互
   audio/audio.js     WebAudio 程序化音效 + 环境底噪 + 提示音
-tests/               vitest 单元测试（83 条）
+tests/               vitest 单元测试（条数随开发变化，以 npm test 输出为准）
 scripts/balance.mjs  难度平衡自动模拟（按关卡步骤跑）
 ops/                 deploy.sh + weegames.conf（nginx 片段）
 ```

@@ -18,23 +18,37 @@
 
 - `src/render/scene.js` 每帧调用 `carpet.update(world)`（含暂停时也不停）；
 - `src/render/carpet.js` 每次都遍历 2 × 128 × 128 = 32768 个格子写 `Uint8Array`，
-  并把两张 128×128 RGBA 纹理标 `needsUpdate`。
-- 合计约 **100 万次/秒**的格子写入 + **约 7.7 MB/s**的纹理上传，
-  而这些数组其实只在「工具作用到网格」时才变化。
+  并把三张 128×128 RGBA 纹理标 `needsUpdate`。
 
-**建议改法**：给 `World` 加一个自增的 `version`（在 `applyTool` 里 `++`），
-`carpet.update()` 只在 `world.version` 变化时才重算纹理。
+**2026-12-28 实测修正**：`carpet.update` 的 JS 侧耗时只有 **0.138 ms/帧**
+（32768 格 × 60 fps ≈ **200 万格/秒**的浮点写 + 取整），不是瓶颈；
+真正的开销在 GPU 侧纹理上传，且**内容本来就每帧都在变**，没有"没变化就不必重传"的空间：
 
-> 风险提示：`src/sim/world.js` 与 `src/render/scene.js` 都是 issue #2 的预计改动文件，
-> 要么等 #2 合并后再动，要么在动手前先看 `git branch -r` 确认没人正在改。
+- `world.update(dt)` 里泡沫每帧自然消退（`P.foamDecay`）、湿度每帧蒸发（`P.evap`）、`loosen` 每帧累积；
+- 因此纹理像素每帧都不同，**按 `world.version`（仅在 `applyTool` 里自增）跳过重算会让泡沫消退与湿度蒸发动画冻住**，
+  属于会引入可见 bug 的错误优化。
+
+> 结论：**不要**按"加版本号跳过重算"的方向改。若要优化，只有一条安全的路：
+> 把 `foamKind` 这类低频量从每帧重写的 3 张纹理里拆出去、或降低上传分辨率，
+> 但这会牵动 `carpet.js` 的着色器与 issue #10 的泡沫形态渲染，属于独立一轮评估。
 
 ### A2. 任务卡缩略图每次都重新绘制（MINOR，性能）
 
 - `src/render/textures.js` 的 `renderCarpetPreview` 每次调用都新建一张 128×128 canvas
   并从零重绘纹样（`drawShag` 单次就要 9000 次 stroke）。
-- 任务列表每次渲染要画 6 张卡片，返回列表时又画一遍。
+- 任务列表每次渲染要画 7 张卡片，返回列表时又画一遍。
 
-**建议改法**：按 `style` 缓存生成好的 pattern / 离屏 canvas，复用即可。
+**2026-12-28 实测**（Chrome / Metal）：从关卡返回任务列表的整段重绘约 **174 ms**，其中
+`buildDirt` 7 关合计 **54 ms**（`car` 单关 **32 ms**，其余 6 关都在 3 ms 以内），纹样描边本身只有 ~5 ms。
+真正贵的是 `car` 关的泥沙/轮廓生成，不是 canvas 描边。
+
+**建议改法**（按收益排序）：
+1. 缓存 `buildDirt(level)` 的结果——它是纯函数（`dirt.js` 顶部注释已声明），
+   但返回的是 `Float32Array`，**缓存时必须返回副本或冻结约定**，否则调用方就地改写会污染缓存。
+2. 其次才是按 `style` 缓存 canvas pattern。
+
+> 风险提示：`src/render/textures.js` 与 `src/sim/dirt.js` 都在「安全区」清单里，
+> 但 `src/sim/dirt.js` 的返回值被 `world.js` 直接 `set()` 进网格，共享同一份数组要格外小心。
 
 ### A3. 粒子数组用 `shift()` 出队（MINOR，性能）
 
@@ -59,10 +73,14 @@
 `this.ambGain.gain.setTargetAtTime(0, t, 0.08);`，
 并在需要恢复的地方（进关 / `update()` 里 `active` 为真时）重新抬起来。
 
-### B2. 白噪声缓冲区首尾不连续（MINOR，听感）
+### B2. 白噪声缓冲区首尾不连续（MINOR，听感）—— **2026-12-28 实测后判定为不成立**
 
-- 2 秒的白噪声 buffer 直接循环播放，接缝处会有周期性的"咔哒"。
-- 建议做首尾交叉淡化，或改用可无缝循环的噪声生成方式。
+- 2 秒的白噪声 buffer 直接循环播放，原以为接缝处会有周期性的"咔哒"。
+- **实测结论**：接缝跳变 `|d[0] - d[len-1]|` 实测 **0.185**，而 buffer **内部相邻样本的平均跳变就有 0.669**、
+  最大 1.99。白噪相邻样本本就相互独立，接缝处的跳变与普通样本无异，
+  经带通/低通滤波后更不可能形成可听的瞬态——**不存在"咔哒"**。
+- 因此**不需要**做首尾交叉淡化；那反而会引入低频调制。若日后仍听到规律咔哒，
+  应查 `src/audio/audio.js` 的振荡器层（`VOICES` 的 `osc`）或增益包络，而不是噪声 buffer。
 
 ### B3. 未知工具 id 会留下上一个工具的增益（MINOR，当前不可达）
 
@@ -74,25 +92,28 @@
 
 ## C. 工具与脚本
 
-### C1. `scripts/balance.mjs` 的速度参数只认位置参数（MINOR，开发体验）
+### C1. `scripts/balance.mjs` 的速度参数只认位置参数（MINOR，开发体验）—— ✅ 已修
 
-- `const SPEED = Number(process.argv[2]) || 70;`
+- 旧写法 `const SPEED = Number(process.argv[2]) || 70;`
 - `node scripts/balance.mjs --verbose 100` 会**静默地**按 70 跑（`Number('--verbose')` → NaN → 70）。
 - `Number('0') || 70` 同样回落到 70，所以也测不出 0 速。
 
-**建议改法**：遍历 `argv`，把 `--verbose` 之类的开关摘掉，剩下的第一个位置参数才当速度。
-
-> 风险提示：`scripts/balance.mjs` 是 issue #1 改过的文件，#2 也可能再改。
-> 建议等 #2 合并后再动，避免同名行冲突。
+**已修**（2026-12-28）：参数解析抽到 `scripts/balanceArgs.mjs`（新增），`balance.mjs` 改为调用它。
+开关与位置参数分开解析；速度必须 > 0；清洁剂必须是已知 id；非法输入打印用法并以退出码 2 结束。
+补 `tests/balanceArgs.test.js`（9 条）。`node scripts/balance.mjs 70` 输出与改动前逐字节一致。
 
 ### C2. `src/style.css` 的 `.hint-bubble.fade` 是死规则（MINOR）
 
-- `src/style.css:310` 有 `.hint-bubble.fade { opacity: 0; }`，但 JS 从来不给提示气泡加 `fade` class
+- `src/style.css` 有 `.hint-bubble.fade { opacity: 0; }`，但 JS 从来不给提示气泡加 `fade` class
   （`src/main.js` 的 `setHint()` 只切换 `warn`）。要么删掉这条规则，要么把淡出逻辑补上。
+- 注：2026-12-28 实测该规则所在行号已不是 310（样式文件被 issue #19 的胶片分级改动过），
+  按类名搜索即可定位。
 
 ---
 
 ## D. 文档漂移（`docs/PRD.md`、`README.md`）
+
+> ✅ 本节已于 2026-12-28 全部回写（见 §E）。下面是当时的清单，留档备查。
 
 以下几处文档与代码已经对不上，建议由熟悉 PRD 的人统一回写：
 
@@ -111,6 +132,21 @@
 ---
 
 ## E. 已确认并修复
+
+- [x] **文档漂移（D 段全部条目）**
+  → 2026-12-28 回写：PRD §3.4 三条步骤阈值改为直接引用 `P` 常量（12% / 0.35 / 1.5%+0.03+已抽水）；
+  §5 的 `D0` / `D(t)` 补上 `mud`（汽车脚垫关卡，issue #2）；
+  §2 F8 与 §8 改为「6 件工具 / 快捷键 1–6」；§7 技术方案改为 Vite 8 并补齐 `toolRig.js`、`cameraRig.js`、
+  `materials.js`、`propPhysics.js`；§7.1 目录补上这 4 个 render 文件与 `src/sim/pawTrail.js`；
+  §10 里程碑 M1/M3 去掉会随时变陈旧的硬编码数字与「6 关」；
+  README 目录同步补文件、测试条数改为「以 `npm test` 输出为准」，并补 `docs/RENDER_STYLE.md`。
+- [x] **`scripts/balance.mjs`：开关在前时速度被静默降级**
+  旧写法直接取 `argv[2]`：`node scripts/balance.mjs --verbose 100` 会把 `--verbose` 当速度
+  （`Number` → `NaN` → 回落 70）、把 `100` 当清洁剂 id（`setDetergent` 对未知 id 静默忽略），
+  于是「按 100 格/秒跑」被悄悄降级成 70，平衡数据不可信。
+  → 参数解析抽到 `scripts/balanceArgs.mjs`：开关与位置参数分开解析，速度必须 > 0，
+  清洁剂必须是已知 id，非法输入打印用法并以退出码 2 结束；补 `tests/balanceArgs.test.js`（9 条）。
+  `node scripts/balance.mjs 70` 的输出与改动前**逐字节一致**。
 
 - [x] **`src/sim/storage.js`：best 条目损坏会永久锁死纪录**
   旧存档里 `best: {"entrance": 812}`（值不是对象）会让 `prev.finalScore` 变成 `undefined`，

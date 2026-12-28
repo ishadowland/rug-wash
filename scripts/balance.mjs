@@ -1,13 +1,22 @@
 // 难度平衡工具：模拟一个"标准玩家"用固定速度走蛇形路线，看看每关各步骤要花多久。
-// 用法：node scripts/balance.mjs [sweepSpeed=70] [--verbose]
+// 用法：node scripts/balance.mjs [speed] [detergent] [--verbose]
+//   （参数解析见 scripts/balanceArgs.mjs，单独抽出以便单测）
 import { LEVELS, GRID } from '../src/sim/levels.js';
 import { World } from '../src/sim/world.js';
 import { toolRadius } from '../src/sim/tools.js';
+import { parseBalanceArgs, balanceUsage } from './balanceArgs.mjs';
 
 const N = GRID;
 const DT = 1 / 60;
-const SPEED = Number(process.argv[2]) || 70; // 网格格 / 秒（约等于鼠标 300px/s）
-const DET = process.argv[3] || 'general';
+
+let opts;
+try {
+  opts = parseBalanceArgs(process.argv.slice(2));
+} catch (err) {
+  console.error(`❌ ${err.message}\n\n${balanceUsage()}`);
+  process.exit(2);
+}
+const { speed: SPEED, detergent: DET, verbose } = opts;
 
 function buildWaypoints(R) {
   const m = R * 0.9;
@@ -68,7 +77,6 @@ function runPhase(world, tool, speed, until, maxT = 900) {
   return { t, done: until(world), frames };
 }
 
-const verbose = process.argv.includes('--verbose');
 console.log(`sweep speed = ${SPEED} cells/s · detergent = ${DET}\n`);
 console.log('level      | phase1 | phase2 | phase3 | phase4 | phase5 | total  | limit | clean% | dmg% | wet% | HP%');
 for (const level of LEVELS) {
