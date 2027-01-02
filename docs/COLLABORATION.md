@@ -161,7 +161,7 @@ CI / 文档 / 规范        ← 任何时候可合，不依赖别人
 
 | 分支 | Issue | 负责方 | 状态 | 主要改动文件 |
 |---|---|---|---|---|
-| `feat/share-poster-qr` | `#29` | MCode | 🟡 本 PR | `src/render/qrcode.js`（新）、`src/render/sharePoster.js`（新）、`src/main.js`、`index.html`、`src/style.css`、`tests/{qrcode,sharePoster}.test.js`（新）、`docs/PRD.md` |
+| `feat/share-poster-qr` | `#29` | MCode | ✅ 已合入 `main`（PR #30，`08a4d4d`），已上线 sanfine.art/weegames | `src/render/qrcode.js`（新）、`src/render/sharePoster.js`（新）、`src/main.js`、`index.html`、`src/style.css`、`tests/{qrcode,sharePoster}.test.js`（新）、`docs/PRD.md` |
 | `fix/issue-1-hud-hp-meter` | `#1` | Gitncoding | ✅ 已合入 `main`（PR #28，`2f0f50a`），已上线 sanfine.art/weegames | `src/render/hud.js`（新）、`src/main.js`、`src/style.css`、`tests/hud.test.js`（新）、`docs/{PRD,KNOWN_ISSUES}.md` |
 | `docs/prd-readme-drift-sync` | —（KNOWN_ISSUES D/C1） | Gitncoding | ✅ 已合入 `main`（PR #26，`7107db1`），已上线 sanfine.art/weegames | `docs/{PRD,KNOWN_ISSUES,COLLABORATION}.md`、`README.md`、`scripts/balanceArgs.mjs`（新）、`scripts/balance.mjs`、`tests/balanceArgs.test.js`（新） |
 | `perf/mat-outline-cache` | —（KNOWN_ISSUES A2） | Gitncoding | ✅ 已合入 `main`（PR #27，`2025fa2`），已上线 sanfine.art/weegames | `src/sim/mats.js`、`tests/matsCache.test.js`（新）、`docs/KNOWN_ISSUES.md` |
