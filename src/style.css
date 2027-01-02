@@ -60,6 +60,13 @@ button { font-family: inherit; }
   border: 1.5px solid var(--line);
 }
 .btn.ghost:hover { background: rgba(59, 47, 42, 0.05); }
+/* 分享按钮：与主按钮同色系但用描边，避免和「再洗一块」抢焦点 */
+.btn.accent {
+  background: rgba(201, 111, 74, 0.12);
+  color: var(--primary-dark);
+  border: 1.5px solid rgba(201, 111, 74, 0.45);
+}
+.btn.accent:hover { background: rgba(201, 111, 74, 0.2); }
 
 .icon-btn {
   width: 38px;
@@ -590,3 +597,76 @@ button { font-family: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ── 分享结算图 ─────────────────────────────── */
+.share-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(40, 32, 28, 0.52);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.share-panel {
+  width: min(980px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  background: var(--card);
+  border-radius: 22px;
+  box-shadow: 0 24px 60px rgba(30, 22, 18, 0.35);
+  padding: 18px 20px 20px;
+}
+.share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.share-head h3 { margin: 0; font-size: 18px; font-family: var(--font-serif); }
+.share-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+  gap: 20px;
+  align-items: start;
+}
+.share-preview {
+  background: var(--bg);
+  border-radius: 16px;
+  padding: 10px;
+  display: flex;
+  justify-content: center;
+}
+.share-preview canvas,
+.share-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 68vh;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(59, 47, 42, 0.16);
+}
+.share-side { display: flex; flex-direction: column; gap: 10px; }
+.share-tip { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.share-platforms { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.share-platforms .btn { padding: 9px 10px; font-size: 13px; }
+.share-actions { display: flex; flex-direction: column; gap: 8px; }
+.share-actions .btn { width: 100%; }
+.share-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--primary-dark);
+  min-height: 1.6em;
+}
+@media (max-width: 860px) {
+  .share-body { grid-template-columns: 1fr; }
+  .share-preview canvas,
+  .share-preview img { max-height: 46vh; }
+  .share-platforms { grid-template-columns: 1fr 1fr; }
+}
+

@@ -10,6 +10,7 @@ import { getMaterial } from './sim/materials.js';
 import { computeScore, commentFor } from './sim/scoring.js';
 import { loadState, saveState, recordResult, bestFor } from './sim/storage.js';
 import { renderCarpetPreview } from './render/textures.js';
+import { buildSharePoster, shareCaption, shareHint, GAME_URL } from './render/sharePoster.js';
 import { createGameScene } from './render/scene.js';
 import { hudMeters, applyHud } from './render/hud.js';
 import { AudioEngine } from './audio/audio.js';
@@ -709,6 +710,126 @@ function backToList() {
   showScreen('list');
 }
 
+/* ───────────── 分享结算图 ───────────── */
+
+const share = { poster: null, file: null, caption: '' };
+
+function shareNote(msg) {
+  const el = $('#share-note');
+  if (el) el.textContent = msg || '';
+}
+
+function posterFileName() {
+  const id = state.level ? state.level.id : 'result';
+  const sc = state.lastScore ? state.lastScore.finalScore : 0;
+  return `rug-wash-${id}-${sc}.png`;
+}
+
+function canvasToBlob(canvas) {
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+/** 打开分享面板：生成海报 + 备好分享用的文件 */
+async function openShare() {
+  if (!state.level || !state.lastScore) return;
+  const level = state.level;
+  const score = state.lastScore;
+  const poster = buildSharePoster({ level, world: state.world, score });
+  share.poster = poster;
+  share.file = null;
+  share.caption = shareCaption({
+    levelName: level.name,
+    finalScore: score.finalScore,
+    stars: score.stars,
+    title: score.title,
+  });
+
+  const box = $('#share-preview');
+  box.innerHTML = '';
+  // 用 <img> 而不是直接放 canvas：手机上「长按保存」才认图片
+  const img = document.createElement('img');
+  img.alt = '结算分享图';
+  img.src = poster.toDataURL('image/png');
+  box.appendChild(img);
+
+  $('#share-tip').textContent = '带二维码的结算长图，存下来就能发。';
+  shareNote('');
+  $('#share-overlay').classList.remove('hidden');
+
+  // 提前备好 File：navigator.share 必须在用户点击的同一个任务里调用，
+  // 现场 await 拿 blob 会让 Safari 丢掉用户手势。
+  const blob = await canvasToBlob(poster);
+  if (blob) share.file = new File([blob], posterFileName(), { type: 'image/png' });
+}
+
+/** 调起系统分享面板（手机上会列出小红书 / 抖音 / 微信等） */
+function shareViaSystem() {
+  const file = share.file;
+  if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator
+      .share({ files: [file], title: '洗地毯 · Rug Wash', text: share.caption })
+      .then(() => shareNote('已调起系统分享，选个小红书 / 抖音 / 微信发吧。'))
+      .catch((err) => {
+        if (!err || err.name !== 'AbortError') shareNote('分享没成功，先保存图片再手动发也行。');
+      });
+    return true;
+  }
+  return false;
+}
+
+/** 保存图片到本地（桌面端 / 不支持系统分享时用） */
+function downloadPoster() {
+  if (!share.poster) return;
+  share.poster.toBlob((blob) => {
+    if (!blob) {
+      shareNote('导出失败，换个浏览器再试试。');
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = posterFileName();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }, 'image/png');
+}
+
+/** 复制文案（发布时直接粘贴） */
+async function copyCaption() {
+  try {
+    await navigator.clipboard.writeText(share.caption);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function closeShare() {
+  $('#share-overlay').classList.add('hidden');
+}
+
+/**
+ * 点了某个平台：给最短路径的提示，并顺手把图片和文案准备好。
+ *
+ * 客户端没法直接代发到小红书 / 抖音（那要它们开放平台的 app id + 服务端令牌），
+ * 所以这里的做法是：手机上能调起系统分享面板就直接调（面板里能选这些 App），
+ * 其余情况把图片存下来 + 文案复制好，用户按提示发布。
+ */
+function onPlatform(platform) {
+  $('#share-tip').textContent = shareHint(platform);
+  copyCaption();
+  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  if (mobile && shareViaSystem()) return;
+  downloadPoster();
+  shareNote(
+    platform === 'wechat'
+      ? '文案已复制。长按上面的图片保存（或点「保存图片」），再发到微信。'
+      : '图片已保存、文案已复制，按上面的步骤发布即可。'
+  );
+}
+
 /* ───────────── 事件绑定 ───────────── */
 
 function bindUi() {
@@ -744,7 +865,37 @@ function bindUi() {
   });
   $('#btn-result-list').addEventListener('click', backToList);
 
+  // 分享结算图
+  $('#btn-share').addEventListener('click', openShare);
+  $('#btn-share-close').addEventListener('click', closeShare);
+  $('#btn-share-system').addEventListener('click', () => {
+    if (shareViaSystem()) return;
+    downloadPoster();
+    shareNote('这台设备不支持直接分享，图片已经下载下来了。');
+  });
+  $('#btn-share-save').addEventListener('click', () => {
+    downloadPoster();
+    shareNote('图片已保存，去小红书 / 抖音 / TikTok / 微信发布吧。');
+  });
+  $('#btn-share-copy').addEventListener('click', async () => {
+    shareNote((await copyCaption()) ? '文案已复制，发布时直接粘贴。' : '复制失败，请手动选中文案复制。');
+  });
+  $$('#share-overlay [data-share]').forEach((btn) => {
+    btn.addEventListener('click', () => onPlatform(btn.dataset.share));
+  });
+  $('#share-overlay').addEventListener('click', (e) => {
+    if (e.target === $('#share-overlay')) closeShare();
+  });
+
   window.addEventListener('keydown', (e) => {
+    // 分享面板打开时，键盘只交给面板自己
+    if (!$('#share-overlay').classList.contains('hidden')) {
+      if (e.key === 'Escape') {
+        closeShare();
+        e.preventDefault();
+      }
+      return;
+    }
     if (state.screen === 'play') {
       if (e.key >= '1' && e.key <= '9') {
         // 工具栏按关卡变化（汽车脚垫多一件高压洗车机 = 键 6）
