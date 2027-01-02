@@ -125,10 +125,39 @@
         </div>
         <div class="result-actions">
           <button class="btn primary" id="btn-again">再洗一块</button>
+          <button class="btn accent" id="btn-share">生成分享图</button>
           <button class="btn ghost" id="btn-result-list">返回任务列表</button>
         </div>
       </div>
     </section>
+
+    <!-- 分享结算图 -->
+    <div class="share-overlay hidden" id="share-overlay" role="dialog" aria-modal="true" aria-labelledby="share-head-title">
+      <div class="share-panel">
+        <div class="share-head">
+          <h3 id="share-head-title">分享这局成绩</h3>
+          <button class="icon-btn" id="btn-share-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="share-body">
+          <div class="share-preview" id="share-preview"></div>
+          <div class="share-side">
+            <p class="share-tip" id="share-tip">带二维码的结算长图，存下来就能发。</p>
+            <div class="share-platforms">
+              <button class="btn ghost" data-share="xhs">📕 小红书</button>
+              <button class="btn ghost" data-share="douyin">🎵 抖音</button>
+              <button class="btn ghost" data-share="tiktok">🎶 TikTok</button>
+              <button class="btn ghost" data-share="wechat">💬 微信</button>
+            </div>
+            <div class="share-actions">
+              <button class="btn primary" id="btn-share-system">系统分享…</button>
+              <button class="btn ghost" id="btn-share-save">保存图片</button>
+              <button class="btn ghost" id="btn-share-copy">复制文案</button>
+            </div>
+            <p class="share-note" id="share-note"></p>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>
